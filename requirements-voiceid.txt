@@ -1,0 +1,2 @@
+# Optional: recognize family members by voice (large download; needs PyTorch)
+resemblyzer>=0.1.4

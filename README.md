@@ -52,6 +52,7 @@ python -m mochi chat --fake    # API キーなしで、決まった返事を返�
 
 ```bash
 pip install -r requirements-voice.txt -r requirements-vision.txt
+pip install -r requirements-voiceid.txt   # 任意：声で家族を見分ける（入らなくても他の機能は動きます）
 python scripts/download_models.py   # 顔認識のモデルを ./models にダウンロード
 python -m mochi run                  # --no-camera / --no-mic で一部だけでも動きます
 ```

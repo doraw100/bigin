@@ -1,5 +1,4 @@
-# Microphone, speech recognition, speech synthesis, speaker recognition
+# Microphone, speech recognition, speech synthesis
 sounddevice>=0.4
 faster-whisper>=1.0
 pyttsx3>=2.90
-resemblyzer>=0.1.4
