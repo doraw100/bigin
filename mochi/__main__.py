@@ -76,6 +76,9 @@ def main() -> None:
     parser.add_argument("--no-app", action="store_true")
     parser.add_argument("--stt-model", default="small", help="faster-whisper model size")
     parser.add_argument("--camera-device", type=int, default=0)
+    parser.add_argument("--voice", default="af_heart", help="Kokoro voice, e.g. af_heart, af_bella, bf_emma")
+    parser.add_argument("--pitch", type=float, default=1.0,
+                        help="raise the voice's pitch, e.g. 1.15 for a child-like voice (Kokoro only)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
@@ -89,9 +92,9 @@ def main() -> None:
 
     robot = Robot(args.data, llm=llm, model_dir=args.models)
     if args.mode == "run" and not args.no_mic:
-        from .audio.tts import Pyttsx3Voice
+        from .audio.tts import default_voice
 
-        robot.speaker.voice = Pyttsx3Voice(robot.settings().speech_rate)
+        robot.speaker.voice = default_voice(robot.settings().speech_rate, args.models, args.voice, args.pitch)
 
     if args.mode == "app":
         import uvicorn

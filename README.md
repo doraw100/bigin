@@ -53,9 +53,13 @@ python -m mochi chat --fake    # API キーなしで、決まった返事を返�
 ```bash
 pip install -r requirements-voice.txt -r requirements-vision.txt
 pip install -r requirements-voiceid.txt   # 任意：声で家族を見分ける（入らなくても他の機能は動きます）
-python scripts/download_models.py   # 顔認識のモデルを ./models にダウンロード
+python scripts/download_models.py --voice   # 顔認識のモデルと、Kokoro の声を ./models にダウンロード
 python -m mochi run                  # --no-camera / --no-mic で一部だけでも動きます
 ```
+
+- 声は Kokoro（無料・ロボットの中で作る自然な声）。`--voice af_bella` などで変えられます。
+  Kokoro のファイルがないときは、パソコンに入っている声で話します
+- Windows ではデスクトップから使えるよう、`start-mochi.cmd`（起動）と `stop-mochi.cmd`（停止）があります
 
 ## 構成
 
