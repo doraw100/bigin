@@ -1,0 +1,9 @@
+{
+  "name": "Mochi 設定",
+  "short_name": "Mochi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6efe6",
+  "theme_color": "#f6efe6",
+  "icons": [{ "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

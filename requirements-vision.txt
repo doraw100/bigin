@@ -1,0 +1,2 @@
+# Camera + face recognition (OpenCV YuNet / SFace)
+opencv-python-headless>=4.9
