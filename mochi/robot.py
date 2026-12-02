@@ -6,7 +6,9 @@ import io
 import logging
 import queue
 import threading
+import time
 import wave
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -36,6 +38,46 @@ class Status:
     visible_people: list[int] = field(default_factory=list)
     last_heard: str = ""
     last_said: str = ""
+    last_latency: dict | None = None
+    recent_latency: deque = field(default_factory=lambda: deque(maxlen=20))
+
+    def latency_summary(self) -> dict | None:
+        """Average over recent spoken turns, in seconds, for the parent app."""
+        if not self.recent_latency:
+            return None
+        keys = self.recent_latency[0].keys()
+        n = len(self.recent_latency)
+        avg = {k: round(sum(t[k] for t in self.recent_latency) / n, 2) for k in keys}
+        return {"last": self.last_latency, "average": avg, "turns": n}
+
+
+@dataclass
+class TurnTimer:
+    """Measures where the waiting time goes between the child finishing and the robot speaking.
+
+    wait  = silence the robot waits to be sure the child finished (setting)
+    hear  = speech recognition (+ voice recognition)
+    think = Claude, until the first full sentence is ready
+    voice = speech synthesis, until the voice actually starts
+    """
+    wait: float = 0.0
+    t_heard: float = field(default_factory=time.monotonic)
+    t_text: float | None = None
+    t_sentence: float | None = None
+    t_voice: float | None = None
+
+    def result(self) -> dict | None:
+        if self.t_text is None or self.t_sentence is None or self.t_voice is None:
+            return None
+        parts = {
+            "wait": self.wait,
+            "hear": self.t_text - self.t_heard,
+            "think": self.t_sentence - self.t_text,
+            "voice": self.t_voice - self.t_sentence,
+        }
+        parts = {k: round(max(v, 0.0), 2) for k, v in parts.items()}
+        parts["total"] = round(sum(parts.values()), 2)
+        return parts
 
 
 class Robot:
@@ -55,6 +97,7 @@ class Robot:
                                on_start=self._speaking_started, on_done=self._speaking_done)
         self.mic = self.stt = self.voice_id = self.faces = self.camera = None
         self._stop = threading.Event()
+        self._timer: TurnTimer | None = None
 
     def settings(self) -> Settings:
         return self.settings_store.load()
@@ -155,7 +198,10 @@ class Robot:
         if kind == "utterance":
             self._on_audio(event[1])
         elif kind == "text":
-            self._respond(lambda out: self.conversation.hear(event[1], event[2], out), event[2], heard=event[1])
+            timer = TurnTimer()
+            timer.t_text = timer.t_heard
+            self._respond(lambda out: self.conversation.hear(event[1], event[2], out), event[2],
+                          heard=event[1], timer=timer)
         elif kind == "seen":
             self.status.visible_people = list(event[1])
             for pid in event[1]:
@@ -183,16 +229,26 @@ class Robot:
         self.conversation.nudged = True  # don't nudge right after the robot itself started talking
 
     def _on_audio(self, audio: np.ndarray) -> None:
+        s = self.settings()
+        timer = TurnTimer(wait=s.end_of_turn_silence_ms / 1000)
+        # Recognize *who* (voice) at the same time as *what* (words) so it adds no delay.
+        voice_vec: list = []
+        voice_thread = None
+        if self.voice_id:
+            voice_thread = threading.Thread(target=lambda: voice_vec.append(self.voice_id.embed(audio)))
+            voice_thread.start()
         text = self.stt.transcribe(audio) if self.stt else ""
+        if voice_thread:
+            voice_thread.join()
+        timer.t_text = time.monotonic()
         if not text:
             return
         voice_match = None
-        if self.voice_id:
-            vec = self.voice_id.embed(audio)
-            if vec is not None:
-                voice_match = self.registry.match("voice", vec, self.settings().voice_match_threshold)
+        if voice_vec and voice_vec[0] is not None:
+            voice_match = self.registry.match("voice", voice_vec[0], s.voice_match_threshold)
         person_id = resolve_speaker(voice_match, self._visible_matches())
-        self._respond(lambda out: self.conversation.hear(text, person_id, out), person_id, heard=text)
+        self._respond(lambda out: self.conversation.hear(text, person_id, out), person_id,
+                      heard=text, timer=timer)
 
     def _visible_matches(self):
         from .people import Match
@@ -200,21 +256,37 @@ class Robot:
         return [Match(pid, 1.0) for pid in (self.camera.visible if self.camera else [])]
 
     def _respond(self, produce: Callable[[Callable[[str], None]], str], person_id: int | None,
-                 heard: str = "") -> None:
+                 heard: str = "", timer: TurnTimer | None = None) -> None:
         self.status.current_person = person_id
         if heard:
             self.status.last_heard = heard
-        chunker = SentenceChunker(self.speaker.say)
+        self._timer = timer
+
+        def say(sentence: str) -> None:
+            if timer and timer.t_sentence is None:
+                timer.t_sentence = time.monotonic()
+            self.speaker.say(sentence)
+
+        chunker = SentenceChunker(say)
         reply = produce(chunker.feed)
         chunker.flush()
         self.status.last_said = reply
         self.speaker.wait(timeout=120)
+        self._timer = None
+        result = timer.result() if timer else None
+        if result:
+            self.status.last_latency = result
+            self.status.recent_latency.append(result)
+            log.info("latency %s", result)
 
     def _barge_in(self) -> None:
         if self.settings().barge_in:
             self.speaker.interrupt()
 
     def _speaking_started(self) -> None:
+        timer = self._timer
+        if timer and timer.t_voice is None:
+            timer.t_voice = time.monotonic()
         if self.mic:
             self.mic.robot_speaking.set()
 

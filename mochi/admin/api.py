@@ -131,6 +131,7 @@ def create_app(robot: Robot) -> FastAPI:
             "current_person": st.current_person,
             "visible_people": st.visible_people,
             "last_heard": st.last_heard, "last_said": st.last_said,
+            "latency": st.latency_summary(),
             "quiet_hours": s.in_quiet_hours(now),
             "month_cost_usd": round(month_cost, 4),
             "month_cost_jpy": round(month_cost * USD_TO_JPY),

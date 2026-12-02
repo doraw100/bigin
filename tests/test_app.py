@@ -90,3 +90,22 @@ def test_wav_decoding_resamples():
         w.writeframes((np.zeros((48000, 2)) + 1000).astype(np.int16).tobytes())
     audio = wav_to_16k(buf.getvalue())
     assert len(audio) == 16000 and audio.dtype == np.float32
+
+
+def test_latency_is_measured_and_reported(client, robot):
+    import time as _t
+
+    from mochi.robot import TurnTimer
+
+    pid = client.post("/api/people", json={"name": "Yui"}).json()["id"]
+    assert client.get("/api/status").json()["latency"] is None
+    timer = TurnTimer(wait=1.2)
+    _t.sleep(0.05)
+    timer.t_text = _t.monotonic()
+    robot._respond(lambda out: robot.conversation.hear("I like cats.", pid, out), pid, heard="hi", timer=timer)
+    lat = client.get("/api/status").json()["latency"]
+    assert lat["turns"] == 1
+    last = lat["last"]
+    assert set(last) == {"wait", "hear", "think", "voice", "total"}
+    assert last["wait"] == 1.2 and last["hear"] >= 0.04
+    assert last["total"] == pytest.approx(sum(v for k, v in last.items() if k != "total"), abs=0.02)

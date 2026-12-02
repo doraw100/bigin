@@ -91,6 +91,7 @@ async function showHome() {
         <div class="muted">マイク ${s.mic ? "✅" : "—"}　カメラ ${s.camera ? "✅" : "—"}</div>
         ${s.in_conversation ? `<button class="sub" id="end">会話を終わらせる</button>` : ""}
       </div>
+      ${latencyCard(s.latency)}
       <div class="card stack">
         <h3>今月の AI 利用料</h3>
         <div class="row"><span class="big">約 ${s.month_cost_jpy.toLocaleString()} 円</span>
@@ -111,6 +112,27 @@ async function showHome() {
   };
   await render();
   pollTimer = setInterval(() => render().catch(() => {}), 4000);
+}
+
+// How long the child waits for an answer, and where the time goes.
+const LAT_PARTS = [["wait", "話し終わりを待つ"], ["hear", "聞き取り（耳）"], ["think", "返事を考える（AI）"], ["voice", "声にする（口）"]];
+function latencyCard(lat) {
+  if (!lat) return `<div class="card stack"><h3>返事の速さ</h3><p class="muted">ロボットとおしゃべりすると、話し終わってから返事が始まるまでの時間がここに表示されます。</p></div>`;
+  const a = lat.average, total = a.total || 0.01;
+  const verdict = total <= 2 ? ["good", "自然なテンポです"] : total <= 3 ? ["", "少し間があります"] : ["over", "遅めです"];
+  const slowest = LAT_PARTS.filter(([k]) => k !== "wait").sort((x, y) => a[y[0]] - a[x[0]])[0];
+  const hint = total > 3 && slowest[0] === "hear"
+    ? "聞き取りに時間がかかっています。「耳」をクラウドの音声認識に切り替えると速くなります。"
+    : total > 3 ? `いちばん時間がかかっているのは「${slowest[1]}」です。` : "";
+  return `
+    <div class="card stack">
+      <div class="row"><div class="grow"><h3>返事の速さ</h3></div><span class="badge ${verdict[0] === "good" ? "good" : ""}">${verdict[1]}</span></div>
+      <div class="row"><span class="big">約 ${a.total} 秒</span><span class="muted grow" style="text-align:right">直近 ${lat.turns} 回の平均<br>前回 ${lat.last.total} 秒</span></div>
+      ${LAT_PARTS.map(([k, label]) => `
+        <div class="row"><span class="grow">${label}</span><span class="muted">${a[k]} 秒</span></div>
+        <div class="meter ${k === slowest[0] && total > 3 ? "over" : ""}"><i style="width:${Math.min(100, (a[k] / total) * 100)}%"></i></div>`).join("")}
+      <div class="muted">話し終わってから 2 秒以内なら自然な会話のテンポです。${hint}</div>
+    </div>`;
 }
 
 // ---------- family ----------
