@@ -9,10 +9,10 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from .db import Database
-from .llm import ChatModel, Reply
+from .llm import ChatModel, Reply, TurnCancelled
 from .persona import build_context_note, build_system_prompt
 from .settings import Settings
-from .text_utils import redact_personal_info
+from .text_utils import redact_personal_info, strip_feelings
 
 log = logging.getLogger(__name__)
 
@@ -52,14 +52,17 @@ class Conversation:
         return bool(self.messages)
 
     # -- public API ------------------------------------------------------
-    def hear(self, text: str, person_id: int | None, on_text: Callable[[str], None]) -> str:
-        """A person said something. Streams the robot's reply into `on_text`, returns the full reply."""
+    def hear(self, text: str, person_id: int | None, on_text: Callable[[str], None],
+             should_stop: Callable[[], bool] | None = None) -> str:
+        """A person said something. Streams the robot's reply into `on_text`, returns the full reply.
+        If `should_stop()` turns true while thinking, the turn is undone and TurnCancelled raised."""
         text = redact_personal_info(text.strip())
         if not text:
             return ""
         person = self.db.get_person(person_id) if person_id else None
         label = person["name"] if person else "unknown"
-        return self._turn(f"[{label}] {text}", person, on_text, log_speaker="person", log_text=text)
+        return self._turn(f"[{label}] {text}", person, on_text, log_speaker="person", log_text=text,
+                          should_stop=should_stop)
 
     def event(self, description: str, person_id: int | None, on_text: Callable[[str], None]) -> str:
         """Something happened (someone arrived, long silence...). The robot may start talking."""
@@ -97,6 +100,12 @@ class Conversation:
                 self.db.end_session(self.session_id, summary)
             self._reset()
 
+    def robot_finished_speaking(self) -> None:
+        """The reply has been spoken out loud. Count the child's thinking time from now,
+        not from when the text was ready (slow voices can take 10+ seconds to say it)."""
+        if self.last_robot_question_at is not None:
+            self.last_robot_question_at = self.clock()
+
     def seconds_since_robot_question(self) -> float | None:
         if self.last_robot_question_at is None:
             return None
@@ -104,7 +113,7 @@ class Conversation:
 
     # -- internals ---------------------------------------------------------
     def _turn(self, user_text: str, person: dict | None, on_text: Callable[[str], None],
-              log_speaker: str, log_text: str) -> str:
+              log_speaker: str, log_text: str, should_stop: Callable[[], bool] | None = None) -> str:
         with self._lock:
             s = self.load_settings()
             now = self.clock()
@@ -133,7 +142,16 @@ class Conversation:
             self.messages.extend(added)
 
             try:
-                reply: Reply = self.llm.stream_reply(build_system_prompt(s), self.messages, on_text)
+                if should_stop:
+                    reply: Reply = self.llm.stream_reply(build_system_prompt(s), self.messages, on_text,
+                                                         should_stop=should_stop)
+                else:
+                    reply = self.llm.stream_reply(build_system_prompt(s), self.messages, on_text)
+            except TurnCancelled as cancelled:
+                # The child kept talking: forget this turn; it is asked again with all their words.
+                del self.messages[-len(added):]
+                self._record_usage(cancelled.model or s.model, "chat", cancelled.usage)
+                raise
             except Exception:
                 del self.messages[-len(added):]
                 raise
@@ -147,7 +165,7 @@ class Conversation:
             else:
                 self.messages.append({"role": "assistant", "content": reply.content})
                 self.speaker_context = person_id
-                text = reply.text
+                text = strip_feelings(reply.text)  # tags are for the voice only, not for logs
 
             if person_id:
                 self.participants.add(person_id)

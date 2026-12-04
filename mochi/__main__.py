@@ -12,6 +12,7 @@ import argparse
 import logging
 import os
 import threading
+from pathlib import Path
 
 from .robot import Robot
 
@@ -74,9 +75,19 @@ def main() -> None:
     parser.add_argument("--no-mic", action="store_true")
     parser.add_argument("--no-camera", action="store_true")
     parser.add_argument("--no-app", action="store_true")
-    parser.add_argument("--stt-model", default="small", help="faster-whisper model size")
+    parser.add_argument("--stt-model", default="base.en",
+                        help="faster-whisper model, e.g. tiny.en (fastest, English only), base.en (more accurate), small, small.en")
+    parser.add_argument("--stt-language", default="en",
+                        help='language the child speaks: "en" (English only) or "auto" to also hear Japanese')
     parser.add_argument("--camera-device", type=int, default=0)
     parser.add_argument("--voice", default="af_heart", help="Kokoro voice, e.g. af_heart, af_bella, bf_emma")
+    parser.add_argument("--cloud-voice", default="",
+                        help="ElevenLabs voice ID: speak with the cloud voice (needs ELEVENLABS_API_KEY)")
+    parser.add_argument("--cloud-model", default="eleven_v4_turbo", help="ElevenLabs model ID")
+    parser.add_argument("--cloud-pitch", type=float, default=1.0, help="pitch change for the cloud voice")
+    parser.add_argument("--azure-voice", default="",
+                        help="Azure Speech voice, e.g. en-US-AnaNeural (needs AZURE_SPEECH_KEY and AZURE_SPEECH_REGION)")
+    parser.add_argument("--azure-pitch", type=float, default=1.0, help="pitch change for the Azure voice")
     parser.add_argument("--pitch", type=float, default=1.0,
                         help="raise the voice's pitch, e.g. 1.15 for a child-like voice (Kokoro only)")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -94,7 +105,55 @@ def main() -> None:
     if args.mode == "run" and not args.no_mic:
         from .audio.tts import default_voice
 
-        robot.speaker.voice = default_voice(robot.settings().speech_rate, args.models, args.voice, args.pitch)
+        s = robot.settings()
+        robot.speaker.voice = default_voice(s.speech_rate, args.models, args.voice, args.pitch)
+        if args.cloud_voice:
+            from .audio.cloud_tts import ElevenLabsVoice
+
+            if ElevenLabsVoice.configured():
+                cloud = ElevenLabsVoice(args.cloud_voice, args.cloud_model, s.speech_rate, args.cloud_pitch,
+                                        fallback=robot.speaker.voice if hasattr(robot.speaker.voice, "synthesize")
+                                        else None)
+                cloud.on_usage = lambda model, chars, usd: robot.db.add_usage(
+                    f"elevenlabs/{model}", "voice", 0, 0, 0, chars, usd)
+                robot.speaker.voice = cloud
+                print(f"クラウドの声（ElevenLabs {args.cloud_model}）で話します。つながらないときはパソコンの声になります。",
+                      flush=True)
+            else:
+                print("ElevenLabs のキーがないため、パソコンの声（Kokoro）で話します。", flush=True)
+        if args.azure_voice:
+            from .audio.azure_tts import AzureVoice
+
+            if AzureVoice.configured():
+                azure = AzureVoice(args.azure_voice, s.speech_rate, args.azure_pitch,
+                                   fallback=robot.speaker.voice if hasattr(robot.speaker.voice, "synthesize")
+                                   else None)
+                azure.on_usage = lambda voice, chars, usd: robot.db.add_usage(
+                    f"azure/{voice}", "voice", 0, 0, 0, chars, usd)
+                robot.speaker.voice = azure
+                print(f"クラウドの声（Azure {args.azure_voice}）で話します。つながらないときはパソコンの声になります。",
+                      flush=True)
+            else:
+                print("Azure のキーがないため、パソコンの声（Kokoro）で話します。", flush=True)
+        v = robot.speaker.voice
+        if hasattr(robot.llm, "prewarm"):
+            from .persona import build_system_prompt
+
+            robot.llm.prewarm(build_system_prompt(s))  # the AI reads its instructions now
+        if hasattr(v, "warm_up"):
+            v.warm_up()  # load the voice now, not during the first reply
+        if hasattr(v, "prepare_phrases"):
+            from .conversation import BUDGET_LINE, LIMIT_LINE, REDIRECT_LINE
+            from .persona import COMMON_LINES, REACTIONS
+
+            v.cache_dir = Path(args.data) / "voice_cache"  # made voices are kept for next time
+            # Every reply starts with a reaction: make them (and frequent lines) ready now.
+            v.prepare_phrases(REACTIONS + COMMON_LINES + (BUDGET_LINE, LIMIT_LINE, REDIRECT_LINE))
+        print(f"声: {getattr(v, 'voice', type(v).__name__)}  高さ {getattr(v, 'pitch', 1.0)}  "
+              f"話す速さ {v.rate}  （ふつう = 1.0）", flush=True)
+        print(f"聞き取り: {args.stt_model}  話し終わりの待ち時間 {s.end_of_turn_silence_ms / 1000} 秒  "
+              f"途中で話しかけたら止まる: {'はい' if s.barge_in else 'いいえ'}  "
+              f"すぐ答える: {'はい' if s.quick_reply else 'いいえ'}", flush=True)
 
     if args.mode == "app":
         import uvicorn
@@ -112,7 +171,7 @@ def main() -> None:
         return
 
     if not args.no_mic:
-        robot.enable_microphone(args.stt_model)
+        robot.enable_microphone(args.stt_model, language=None if args.stt_language == "auto" else args.stt_language)
     if not args.no_camera:
         try:
             robot.enable_camera(args.camera_device)

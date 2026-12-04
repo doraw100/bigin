@@ -300,6 +300,7 @@ async function showSettings() {
       </select>
       <label>考える深さ</label>
       <select data-k="effort">${[["low", "少なめ（返事が速い）"], ["medium", "ふつう"], ["high", "多め"]].map(([v, t]) => `<option value="${v}" ${s.effort === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+      ${sw("quick_reply", "考え込まずにすぐ答える（Sonnet 5.5・Haiku 5.5 のとき。返事が速くなる）")}
     </div>
     <h2>ロボットから話しかける</h2>
     <div class="card">

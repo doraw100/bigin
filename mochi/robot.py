@@ -19,11 +19,11 @@ import numpy as np
 from .audio.tts import ConsoleVoice, Speaker, Voice
 from .conversation import Conversation
 from .db import Database
-from .llm import ChatModel, ClaudeChat
+from .llm import ChatModel, ClaudeChat, TurnCancelled
 from .people import PeopleRegistry, resolve_speaker
 from .proactive import ProactiveEngine, Trigger
 from .settings import Settings, SettingsStore
-from .text_utils import SentenceChunker
+from .text_utils import SentenceChunker, is_echo
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ class TurnTimer:
     wait: float = 0.0
     t_heard: float = field(default_factory=time.monotonic)
     t_text: float | None = None
+    t_token: float | None = None  # the AI's first word arrived
     t_sentence: float | None = None
     t_voice: float | None = None
 
@@ -90,6 +91,8 @@ class Robot:
         self.registry = PeopleRegistry(self.db)
         self.llm = llm or self._make_llm()
         self.conversation = Conversation(self.db, self.llm, self.settings)
+        if hasattr(self.llm, "on_usage"):  # warm-up requests count toward the monthly budget too
+            self.llm.on_usage = lambda model, usage: self.conversation._record_usage(model, "warmup", usage)
         self.proactive = ProactiveEngine(self.db, self.settings)
         self.status = Status()
         self.events: queue.Queue[tuple] = queue.Queue()
@@ -98,13 +101,20 @@ class Robot:
         self.mic = self.stt = self.voice_id = self.faces = self.camera = None
         self._stop = threading.Event()
         self._timer: TurnTimer | None = None
+        # "Keep talking" handling: if the child starts talking again while the robot is still
+        # thinking (no voice yet), the reply is cancelled and made again with all their words.
+        self._thinking = threading.Event()
+        self._cancel = threading.Event()
+        self._voice_started = False
+        self._barged = False  # the child talked over this reply: say no more of it
+        self._pending: tuple[str, int | None, float] | None = None  # (words so far, person, when)
 
     def settings(self) -> Settings:
         return self.settings_store.load()
 
     def _make_llm(self) -> ChatModel:
         s = self.settings()
-        return ClaudeChat(s.model, s.effort, s.max_reply_tokens, s.refusal_fallback)
+        return ClaudeChat(s.model, s.effort, s.max_reply_tokens, s.refusal_fallback, s.quick_reply)
 
     def apply_settings(self) -> None:
         """Called after parents change settings in the app."""
@@ -112,18 +122,28 @@ class Robot:
             s = self.settings()
             self.llm.model, self.llm.effort = s.model, s.effort
             self.llm.max_tokens, self.llm.refusal_fallback = s.max_reply_tokens, s.refusal_fallback
+            self.llm.quick_reply = s.quick_reply
         if self.mic:
             self.mic.vad.end_frames = max(1, self.settings().end_of_turn_silence_ms // 30)
+        voice = self.speaker.voice
+        if hasattr(voice, "rate") and voice.rate != self.settings().speech_rate:
+            voice.rate = self.settings().speech_rate  # "話す速さ" applies from the next sentence
+            if hasattr(voice, "prepare_phrases"):
+                from .persona import REACTIONS
+
+                voice.prepare_phrases(REACTIONS)  # remake the ready-made reactions at the new speed
 
     # -- optional hardware -------------------------------------------------
-    def enable_microphone(self, stt_model: str = "small", device=None) -> None:
+    def enable_microphone(self, stt_model: str = "small", device=None, language: str | None = "en") -> None:
         from .audio.mic import Microphone
         from .audio.stt import WhisperSTT
 
-        self.stt = WhisperSTT(stt_model)
+        self.stt = WhisperSTT(stt_model, language=language)
+        self.stt.transcribe(np.zeros(8000, dtype=np.float32))  # warm up: the first one is slow
         self.mic = Microphone(lambda audio: self.events.put(("utterance", audio)),
                               end_silence_ms=self.settings().end_of_turn_silence_ms, device=device)
         self.mic.on_barge_in = self._barge_in
+        self.mic.on_speech_start = self._speech_started
         try:
             from .audio.speaker_id import VoiceID
 
@@ -222,6 +242,13 @@ class Robot:
             self._fire(trigger)
         c.check_idle()
         self.status.in_conversation = c.active
+        # Cancelled because the child seemed to keep talking, but no new words came (a cough,
+        # a noise): answer what they said before.
+        if self._pending and (not self.mic or self.mic.vad.speech_ms == 0):
+            text, person_id, since = self._pending
+            if time.monotonic() - since > self.settings().end_of_turn_silence_ms / 1000 + 2.5:
+                self._pending = None
+                self._answer(text, person_id, TurnTimer())
 
     def _fire(self, trigger: Trigger) -> None:
         self._respond(lambda out: self.conversation.event(trigger.description, trigger.person_id, out),
@@ -237,18 +264,70 @@ class Robot:
         if self.voice_id:
             voice_thread = threading.Thread(target=lambda: voice_vec.append(self.voice_id.embed(audio)))
             voice_thread.start()
+        if self.stt and hasattr(self.stt, "context"):
+            self.stt.context = self.status.last_said or ""  # the robot's last words: a hint
+        if self.stt and hasattr(self.stt, "hotwords"):
+            self.stt.hotwords = self.family_words()
         text = self.stt.transcribe(audio) if self.stt else ""
         if voice_thread:
             voice_thread.join()
         timer.t_text = time.monotonic()
-        if not text:
+        echo_ref, self._echo_ref = getattr(self, "_echo_ref", None), None
+        if text and echo_ref and time.monotonic() - echo_ref[1] < 20 and is_echo(text, echo_ref[0]):
+            log.info("heard the robot's own voice, ignored: %r", text)
+            print(f"（Mochi 自身の声を拾ったので無視しました: {text}）", flush=True)
             return
         voice_match = None
         if voice_vec and voice_vec[0] is not None:
             voice_match = self.registry.match("voice", voice_vec[0], s.voice_match_threshold)
         person_id = resolve_speaker(voice_match, self._visible_matches())
-        self._respond(lambda out: self.conversation.hear(text, person_id, out), person_id,
-                      heard=text, timer=timer)
+        if self._pending:  # the child kept talking: put their words back together
+            before, before_person, _ = self._pending
+            self._pending = None
+            text = f"{before} {text}".strip()
+            person_id = person_id or before_person
+        if not text:
+            return
+        self._answer(text, person_id, timer)
+
+    def _answer(self, text: str, person_id: int | None, timer: TurnTimer) -> None:
+        try:
+            self._respond(lambda out: self.conversation.hear(text, person_id, out,
+                                                             should_stop=self._cancel.is_set),
+                          person_id, heard=text, timer=timer, cancellable=True)
+        except TurnCancelled:
+            self.speaker.interrupt()  # drop sentences made but not yet spoken
+            self._timer = None
+            self._pending = (text, person_id, time.monotonic())
+            log.info("child kept talking; waiting for the rest: %r", text)
+
+    def family_words(self, limit: int = 30) -> str:
+        """Names and favorite things from the parent app, plus names in the robot's memories
+        (a pet called Pochi...), for the speech recognizer. English letters only."""
+        import re
+
+        words: list[str] = [self.settings().robot_name]
+        texts: list[str] = []
+        for person in self.db.list_people():
+            texts.append(person.get("name") or "")
+            texts += person.get("interests") or []
+            for memory in self.db.memories(person["id"], limit=20):
+                # Capitalized words in the middle of a memory are usually names.
+                words += re.findall(r"(?<=[a-z,] )[A-Z][a-z]+", memory["text"])
+        for text in texts:
+            words += re.findall(r"[A-Za-z][A-Za-z'-]+", text)
+        seen: dict[str, None] = {}
+        for w in words:
+            if w.lower() not in {k.lower() for k in seen}:
+                seen[w] = None
+        return " ".join(list(seen)[:limit])
+
+    def _speech_started(self) -> None:
+        """Mic thread: someone started talking while the robot is not speaking."""
+        if self._thinking.is_set() and not self._voice_started:
+            self._cancel.set()
+        elif hasattr(self.llm, "warm"):
+            self.llm.warm()  # open the connection to the AI while the child is still talking
 
     def _visible_matches(self):
         from .people import Match
@@ -256,34 +335,66 @@ class Robot:
         return [Match(pid, 1.0) for pid in (self.camera.visible if self.camera else [])]
 
     def _respond(self, produce: Callable[[Callable[[str], None]], str], person_id: int | None,
-                 heard: str = "", timer: TurnTimer | None = None) -> None:
+                 heard: str = "", timer: TurnTimer | None = None, cancellable: bool = False) -> None:
         self.status.current_person = person_id
         if heard:
             self.status.last_heard = heard
         self._timer = timer
+        self._voice_started = False
+        self._barged = False
+        self._cancel.clear()
+        self._reply_said: list[str] = []
 
         def say(sentence: str) -> None:
+            if self._barged:
+                return  # the child interrupted: drop the rest of this reply
             if timer and timer.t_sentence is None:
                 timer.t_sentence = time.monotonic()
+            self._reply_said.append(sentence)
             self.speaker.say(sentence)
 
-        chunker = SentenceChunker(say)
-        reply = produce(chunker.feed)
+        from .persona import REACTIONS
+
+        chunker = SentenceChunker(say, openers=REACTIONS)
+
+        def feed(piece: str) -> None:
+            if timer and timer.t_token is None:
+                timer.t_token = time.monotonic()
+            chunker.feed(piece)
+
+        if cancellable:
+            self._thinking.set()
+        try:
+            reply = produce(feed)
+        finally:
+            self._thinking.clear()
         chunker.flush()
         self.status.last_said = reply
         self.speaker.wait(timeout=120)
+        self.conversation.robot_finished_speaking()
         self._timer = None
         result = timer.result() if timer else None
         if result:
             self.status.last_latency = result
             self.status.recent_latency.append(result)
             log.info("latency %s", result)
+            first = f"（AI の最初の文字まで {timer.t_token - timer.t_text:.2f} 秒）"                 if timer.t_token and timer.t_text else ""
+            print(f"返事の速さ {result['total']:.2f} 秒 = 待つ {result['wait']:.2f} + 聞き取り {result['hear']:.2f}"
+                  f" + 考える {result['think']:.2f}{first} + 声 {result['voice']:.2f}", flush=True)
 
-    def _barge_in(self) -> None:
-        if self.settings().barge_in:
-            self.speaker.interrupt()
+    def _barge_in(self) -> bool:
+        """Mic thread: someone is talking over the robot. Stop talking and listen."""
+        if not self.settings().barge_in:
+            return False
+        self._barged = True
+        # What it was saying: if the "interruption" turns out to be its own voice, ignore it.
+        self._echo_ref = (" ".join(getattr(self, "_reply_said", [])), time.monotonic())
+        self.speaker.interrupt()
+        log.info("barge-in: stopped talking to listen")
+        return True
 
     def _speaking_started(self) -> None:
+        self._voice_started = True  # from now on, talking over the robot is a normal barge-in
         timer = self._timer
         if timer and timer.t_voice is None:
             timer.t_voice = time.monotonic()

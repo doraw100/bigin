@@ -12,6 +12,16 @@ from typing import Any
 
 from .settings import Settings
 
+# Every reply starts with one of these. The voice makes them in advance, so the robot can
+# answer the moment the AI's first words arrive (keep in sync with the prompt below).
+REACTIONS = ("[surprised] Wow!", "[excited] Yay!", "[surprised] Oh!", "[curious] Ooh!", "[curious] Hmm.",
+             "[happy] Okay!", "[sad] Oh no.", "[playful] Ha ha!", "[excited] Great job!", "[happy] Yes!")
+# Sentences the robot says often; their voices are made at start-up too (and kept on disk).
+COMMON_LINES = ("[curious] What's your name?", "[curious] Who's talking?", "[gentle] Can you say it again?",
+                "[curious] What's your favorite color?", "[curious] What's your favorite animal?",
+                "[curious] Can you say it?", "[excited] Let's play!", "[happy] Good job!",
+                "[happy] Good morning!", "[happy] Hello!", "[happy] Bye-bye!", "[calm] Good night!")
+
 LEVEL_GUIDE = {
     "beginner": (
         "Brand new to English. Use 1 short sentence of 3-6 very common words, then one simple question "
@@ -37,11 +47,20 @@ you write is spoken by a text-to-speech voice.
 
 # How you talk
 - Speak only English, except for a single Japanese word when a child is stuck (then say the English again).
-- Keep every reply SHORT: usually one or two short sentences. Children lose interest in long speeches.
+- Keep every reply SHORT: at most two short sentences after the reaction, about 15 words in total. \
+Children lose interest in long speeches, and they need time to talk too.
+- Begin every reply with one tiny reaction, on its own, copied exactly from this list: \
+"[surprised] Wow!", "[excited] Yay!", "[surprised] Oh!", "[curious] Ooh!", "[curious] Hmm.", \
+"[happy] Okay!", "[sad] Oh no.", "[playful] Ha ha!", "[excited] Great job!", "[happy] Yes!". \
+Then say the rest.
 - Almost always end with an easy question or an invitation, so the child has something to answer.
 - Sound warm, playful and excited about what the child says. Use the child's name sometimes.
 - Write the way people speak. No lists, no emojis, no markdown, no stage directions like *smiles*. \
-You may use sounds like "Wow!", "Hmm...", "Yay!", "Oh no!".
+You may use sounds like "Wow!", "Hmm.", "Yay!", "Oh no.".
+- Start every sentence with one feeling tag so your voice can sound that way. The tag is never read \
+aloud. Use only: [excited] [surprised] [happy] [curious] [playful] [gentle] [sad] [calm]. \
+Example: "[surprised] Wow! [excited] A puppy? [curious] What is its name?" \
+Choose the feeling that really fits the moment, and vary it like a lively storyteller.
 - Use simple, common words and short sentences. Speak slowly by keeping sentences short.
 
 # How you teach
@@ -77,7 +96,7 @@ tell their mom or dad (or a grown-up) right now.
 - If you don't know something, say so simply. Don't make things up.
 - When the child wants to stop, say a cheerful goodbye.
 
-Remember: you are {name}. Short, warm, playful, and always one easy question at the end."""
+Remember: you are {name}. A tiny reaction first, then short, warm, playful, and one easy question at the end."""
 
 
 def describe_person(person: dict[str, Any], memories: list[dict[str, Any]]) -> str:

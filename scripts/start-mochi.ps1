@@ -46,8 +46,27 @@ Write-Host ""
 # Mochi の声（Kokoro）。ほかに af_bella, af_nicole, af_sky, af_nova, bf_emma など
 $voice = "af_heart"
 # 声の高さ。1.0 がそのまま、1.15 で子どもっぽく、1.25 でもっと高く。話す速さは保護者アプリで変えられます
-$pitch = 1.3
+$pitch = 1.4
 
-# --stt-model base：聞き取りを速くする（このPCで small は約4秒、base は約1.2秒）
-& $python -m mochi run --no-camera --stt-model base --voice $voice --pitch $pitch
+# 聞き取りは英語だけ（base.en、このPCで約0.6秒）。もっと速くしたいときは tiny.en（約0.3秒、聞き間違いが増える）
+# クラウドの声（ElevenLabs）。声の ID を入れるとクラウドの声で話す（キーは「ElevenLabsのキーを登録」で登録）。
+# 空のままならパソコンの声（Kokoro）。クラウドの声の高さは $cloudPitch（1.0 がそのまま）
+$cloudVoice = ""
+$cloudPitch = 1.0
+$env:ELEVENLABS_API_KEY = [Environment]::GetEnvironmentVariable("ELEVENLABS_API_KEY", "User")
+$cloudArgs = @()
+if ($cloudVoice -and $env:ELEVENLABS_API_KEY) { $cloudArgs = @("--cloud-voice", $cloudVoice, "--cloud-pitch", $cloudPitch) }
+
+# Azure の声（2026-12-04 に決定）。キーと地域は「set-azure-speech-key.cmd」で登録。
+# 登録がないとき・つながらないときはパソコンの声（Kokoro）。空にすると Kokoro に戻る。
+# 女の子の子どもの声 en-US-AnaNeural。高さは $azurePitch（1.0 がそのまま。Ana はもともと子どもの声）
+$azureVoice = "en-US-AnaNeural"
+$azurePitch = 1.0
+$env:AZURE_SPEECH_KEY = [Environment]::GetEnvironmentVariable("AZURE_SPEECH_KEY", "User")
+$env:AZURE_SPEECH_REGION = [Environment]::GetEnvironmentVariable("AZURE_SPEECH_REGION", "User")
+if ($azureVoice -and $env:AZURE_SPEECH_KEY -and $env:AZURE_SPEECH_REGION) {
+    $cloudArgs += @("--azure-voice", $azureVoice, "--azure-pitch", $azurePitch)
+}
+
+& $python -m mochi run --no-camera --stt-model base.en --voice $voice --pitch $pitch @cloudArgs
 Read-Host "Mochi が止まりました。Enter キーで閉じます"

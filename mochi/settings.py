@@ -17,6 +17,8 @@ class Settings(BaseModel):
     model: str = "claude-sonnet-5-5"
     effort: Literal["low", "medium", "high"] = "low"
     refusal_fallback: bool = True
+    # Answer without extended thinking (Sonnet 5.5 only): a faster first word. Effort still applies.
+    quick_reply: bool = True
     max_reply_tokens: int = Field(default=2048, ge=256, le=16000)
 
     # Voice
