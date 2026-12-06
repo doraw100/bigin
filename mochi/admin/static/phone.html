@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6efe6">
+<title>Mochi（スマホで話す）</title>
+<link rel="icon" href="/static/icon.svg">
+<style>
+  :root { --bg: #f6efe6; --ink: #3b2a20; --muted: #8a7466; --accent: #c9743f; --fur: #e9d3bd; --fur-dark: #c9a988; --warn: #c0492f; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 17px/1.6 -apple-system, "Noto Sans JP", sans-serif;
+         display: flex; flex-direction: column; align-items: center; justify-content: center;
+         padding: 24px; text-align: center; user-select: none; -webkit-user-select: none; }
+  .hidden { display: none !important; }
+  button { font: inherit; border: 0; border-radius: 999px; padding: 16px 32px; background: var(--accent); color: #fff;
+           font-weight: 700; font-size: 20px; }
+  input { font: inherit; font-size: 24px; padding: 10px 14px; width: 10em; text-align: center; border-radius: 12px;
+          border: 2px solid var(--fur-dark); letter-spacing: .3em; }
+  .msg { color: var(--muted); margin: 14px 0; min-height: 1.6em; }
+  .err { color: var(--warn); }
+  /* the bear */
+  .bear { position: relative; width: min(72vw, 320px); aspect-ratio: 1; margin: 10px auto 26px; transition: transform .2s; }
+  .ear { position: absolute; top: 2%; width: 30%; aspect-ratio: 1; border-radius: 50%; background: var(--fur); }
+  .ear::after { content: ""; position: absolute; inset: 22%; border-radius: 50%; background: var(--fur-dark); }
+  .ear.l { left: 2%; } .ear.r { right: 2%; }
+  .head { position: absolute; inset: 12% 4% 0 4%; border-radius: 50%; background: var(--fur); box-shadow: inset 0 -10px 0 rgba(0,0,0,.04); }
+  .eye { position: absolute; top: 40%; width: 9%; aspect-ratio: .8; border-radius: 50%; background: var(--ink); transition: height .1s; }
+  .eye.l { left: 30%; } .eye.r { right: 30%; }
+  .cheek { position: absolute; top: 55%; width: 13%; aspect-ratio: 1.5; border-radius: 50%; background: #f2a7a0; opacity: .6; }
+  .cheek.l { left: 15%; } .cheek.r { right: 15%; }
+  .snout { position: absolute; left: 34%; right: 34%; top: 52%; height: 26%; border-radius: 50%; background: #f7e8d8; }
+  .nose { position: absolute; left: 36%; right: 36%; top: 12%; height: 26%; border-radius: 50%; background: var(--ink); }
+  .mouth { position: absolute; left: 38%; right: 38%; top: 50%; height: 8%; border-radius: 0 0 40px 40px; background: #8a3d2c; transition: height .06s; }
+  body.listening .bear { transform: scale(1.03); }
+  body.blink .eye { height: 1.5%; top: 44%; }
+  body.thinking .bear { transform: rotate(-8deg); }
+  body.thinking .eye { top: 36%; height: 8%; }
+  body.hearing .ear { transform: scale(1.12); }
+  .ear { transition: transform .2s; }
+  body.looking .eye { width: 13%; top: 37%; box-shadow: inset -6px -6px 0 #fff3; }
+  body.looking video { width: 140px; opacity: 1; outline: 4px solid var(--accent); }
+  .state { font-size: 22px; font-weight: 700; min-height: 1.6em; }
+  .level { width: 160px; height: 6px; border-radius: 3px; background: #0001; margin: 10px auto; overflow: hidden; }
+  .level i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .08s; }
+  video { position: fixed; right: 10px; bottom: 10px; width: 72px; border-radius: 10px; opacity: .8; transform: scaleX(-1); }
+  .small { font-size: 14px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <section id="login" class="hidden">
+    <h2>Mochi をスマホで</h2>
+    <p class="msg">保護者アプリの PIN を入れてください</p>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
+    <p><button id="loginBtn">はじめる</button></p>
+    <p id="loginErr" class="msg err"></p>
+  </section>
+
+  <section id="start" class="hidden">
+    <div class="bear"><div class="ear l"></div><div class="ear r"></div><div class="head">
+      <div class="eye l"></div><div class="eye r"></div><div class="cheek l"></div><div class="cheek r"></div>
+      <div class="snout"><div class="nose"></div></div></div></div>
+    <button id="startBtn">Mochi とおはなしする</button>
+    <p class="msg small">マイクとカメラの使用を聞かれたら「許可」を押してください。<br>
+      話している間は画面が消えません。音量はスマホのボタンで調整できます。</p>
+  </section>
+
+  <section id="talk" class="hidden">
+    <div class="bear"><div class="ear l"></div><div class="ear r"></div><div class="head">
+      <div class="eye l"></div><div class="eye r"></div><div class="cheek l"></div><div class="cheek r"></div>
+      <div class="snout"><div class="nose"></div><div class="mouth" id="mouth"></div></div></div></div>
+    <div class="state" id="state">…</div>
+    <div class="level"><i id="level"></i></div>
+    <p class="msg small" id="note"></p>
+  </section>
+  <video id="video" class="hidden" playsinline muted></video>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const show = (id) => { for (const s of ["login", "start", "talk"]) $(s).classList.toggle("hidden", s !== id); };
+function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function safeSet(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
+let token = safeGet("mochi_phone_token");
+
+// ---------- login (same PIN as the parent app) ----------
+async function login() {
+  $("loginErr").textContent = "";
+  try {
+    const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ pin: $("pin").value.trim() }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || "ログインできませんでした");
+    token = j.token; safeSet("mochi_phone_token", token); show("start");
+  } catch (e) { $("loginErr").textContent = e.message; }
+}
+$("loginBtn").onclick = login;
+$("pin").onkeydown = (e) => { if (e.key === "Enter") login(); };
+
+// ---------- sound out: Mochi's voice ----------
+let outCtx = null, rate = 24000, playEnd = 0;
+const playing = new Set();
+function playPcm(buf) {
+  const pcm = new Int16Array(buf);
+  if (!pcm.length) return;
+  const b = outCtx.createBuffer(1, pcm.length, rate), ch = b.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  const src = outCtx.createBufferSource();
+  src.buffer = b; src.connect(analyser);
+  const t = Math.max(outCtx.currentTime + 0.03, playEnd);
+  src.start(t); playEnd = t + b.duration;
+  if (!playing.size) tell(true);
+  playing.add(src);
+  src.onended = () => { playing.delete(src); if (!playing.size) tell(false); };
+}
+function tell(on) {  // Mochi's voice started / stopped coming out of this phone
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "playing", on }));
+}
+function stopVoice() {
+  for (const s of playing) { s.onended = null; try { s.stop(); } catch {} }
+  if (playing.size) tell(false);
+  playing.clear(); playEnd = 0;
+}
+let analyser = null;
+
+// ---------- sound in: the microphone, 16 kHz, sent in 60 ms pieces ----------
+const WORKLET = `
+class Grab extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Int16Array(960); this.n = 0; }
+  process(inputs) {
+    const ch = inputs[0][0];
+    if (ch) for (let i = 0; i < ch.length; i++) {
+      const v = Math.max(-1, Math.min(1, ch[i]));
+      this.buf[this.n++] = v * 32767;
+      if (this.n === this.buf.length) { this.port.postMessage(this.buf.buffer, [this.buf.buffer]); this.buf = new Int16Array(960); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor("grab", Grab);`;
+let inCtx = null, micStream = null, ws = null, wantCamera = false, camTimer = null, wakeLock = null;
+
+async function startMic() {
+  micStream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  inCtx = new AudioContext({ sampleRate: 16000 });
+  await inCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })));
+  const node = new AudioWorkletNode(inCtx, "grab");
+  node.port.onmessage = (e) => {
+    const pcm = new Int16Array(e.data);
+    let sum = 0; for (let i = 0; i < pcm.length; i += 8) sum += Math.abs(pcm[i]);
+    $("level").style.width = Math.min(100, sum / (pcm.length / 8) / 60) + "%";
+    if (ws && ws.readyState === 1) {
+      const msg = new Uint8Array(1 + e.data.byteLength); msg[0] = 1; msg.set(new Uint8Array(e.data), 1);
+      ws.send(msg);
+    }
+  };
+  inCtx.createMediaStreamSource(micStream).connect(node);
+}
+
+async function startCamera() {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } } });
+    const v = $("video"); v.srcObject = s; await v.play(); v.classList.remove("hidden");
+    const c = document.createElement("canvas");
+    camTimer = setInterval(() => {
+      if (!ws || ws.readyState !== 1 || !v.videoWidth) return;
+      const scale = Math.min(1, 640 / v.videoWidth);
+      c.width = v.videoWidth * scale; c.height = v.videoHeight * scale;
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      c.toBlob(async (b) => {
+        if (!b || !ws || ws.readyState !== 1) return;
+        const jpg = new Uint8Array(await b.arrayBuffer()), msg = new Uint8Array(1 + jpg.length);
+        msg[0] = 2; msg.set(jpg, 1); ws.send(msg);
+      }, "image/jpeg", 0.7);
+    }, 500);
+  } catch (e) { $("note").textContent = "カメラは使わずにお話しします（" + e.message + "）"; }
+}
+
+// ---------- connection to Mochi on the PC ----------
+let retry = 0;
+function connect() {
+  ws = new WebSocket(`wss://${location.host}/ws/phone`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => ws.send(JSON.stringify({ token }));
+  ws.onmessage = (e) => {
+    if (typeof e.data !== "string") { playPcm(e.data); return; }
+    const m = JSON.parse(e.data);
+    if (m.type === "hello") {
+      retry = 0; rate = m.rate || 24000; $("note").textContent = "";
+      if (m.camera && !wantCamera) { wantCamera = true; startCamera(); }
+    } else if (m.type === "stop") stopVoice();
+    else if (m.type === "look") look();
+    else if (m.type === "listening" || m.type === "thinking") setMood(m.type);
+  };
+  ws.onclose = (e) => {
+    stopVoice();
+    if (e.code === 4401) { token = null; safeSet("mochi_phone_token", null); show("login"); return; }
+    if (e.code === 4000) { $("state").textContent = "別のスマホにつながりました"; return; }
+    $("note").textContent = e.reason || "パソコンの Mochi につながりません。起動しているか確かめてください。つなぎ直しています…";
+    setTimeout(connect, Math.min(10000, 1000 * ++retry));
+  };
+}
+
+// ---------- the face ----------
+// "listening": the child is talking. "thinking": Mochi heard them and is making the answer,
+// so the child sees it is coming and doesn't say it again.
+let mood = "", moodTimer = null;
+function setMood(m) {
+  mood = m;
+  clearTimeout(moodTimer);
+  moodTimer = setTimeout(() => { mood = ""; }, m === "thinking" ? 8000 : 15000);
+}
+function look() {  // Mochi looks at what the child shows: big eyes for a moment
+  document.body.classList.add("looking");
+  setTimeout(() => document.body.classList.remove("looking"), 1800);
+}
+function animate() {
+  const speaking = playing.size > 0;
+  let level = 0;
+  if (speaking && analyser) {
+    const d = new Uint8Array(analyser.fftSize); analyser.getByteTimeDomainData(d);
+    let m = 0; for (const v of d) m = Math.max(m, Math.abs(v - 128)); level = m / 128;
+  }
+  $("mouth").style.height = speaking ? (8 + level * 40) + "%" : "8%";
+  document.body.classList.toggle("listening", !speaking && ws && ws.readyState === 1);
+  if (speaking && mood) mood = "";
+  document.body.classList.toggle("thinking", mood === "thinking");
+  document.body.classList.toggle("hearing", mood === "listening");
+  $("state").textContent = !ws || ws.readyState !== 1 ? "つないでいます…" : speaking ? ""
+    : mood === "thinking" ? "Hmm" + ".".repeat(1 + Math.floor(Date.now() / 350) % 3)
+    : mood === "listening" ? "👂" : "Talk to me!";
+  requestAnimationFrame(animate);
+}
+setInterval(() => { document.body.classList.add("blink"); setTimeout(() => document.body.classList.remove("blink"), 140); }, 4200);
+
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") { keepAwake(); if (outCtx) outCtx.resume(); }
+});
+
+$("startBtn").onclick = async () => {
+  try {
+    outCtx = new AudioContext();
+    analyser = outCtx.createAnalyser(); analyser.fftSize = 512; analyser.connect(outCtx.destination);
+    await startMic();
+  } catch (e) {
+    alert("マイクが使えませんでした（" + e.message + "）\n\n" +
+          "① ほかのアプリの吹き出しや、画面に重ねて表示するアプリ（明るさ調整・録画など）を止めてから、もう一度押してください。" +
+          "スマホの設定で「他のアプリの上に重ねて表示」を開くと、どのアプリか分かります。\n" +
+          "② それでもだめなら、Chrome の「⋮」→「設定」→「サイトの設定」→「マイク」で、このアドレスが「ブロック」になっていないか確かめてください。");
+    return;
+  }
+  show("talk"); keepAwake(); connect(); animate();
+};
+
+if (!window.isSecureContext) {
+  document.body.innerHTML = '<p class="msg err">このページは https で開いてください（パソコンの画面に出ているアドレス）。</p>';
+} else show(token ? "start" : "login");
+</script>
+</body>
+</html>

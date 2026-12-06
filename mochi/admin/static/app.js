@@ -322,11 +322,13 @@ async function showSettings() {
     <div class="card">
       ${num("speech_rate", "話す速さ（1.0 が標準）", 0.05)}
       ${num("end_of_turn_silence_ms", "話し終わりと判断するまでの間（ミリ秒）", 100, "子どもは考えながら話すので、長めがおすすめです")}
-      ${sw("barge_in", "ロボットが話している途中でも、話しかけたら止まる")}
+      ${sw("barge_in", "ロボットが話している途中でも、話しかけたら止まる（「あれ？」や名前を呼んだだけなら、続きを話します）")}
+      ${sw("ignore_side_talk", "カメラで見て、こちらを向かずに話している声では止まらない（家族どうしの会話など）")}
     </div>
     <h2>プライバシーと認識</h2>
     <div class="card">
       ${sw("save_transcripts", "会話の文字記録を保存する（音声は保存しません）")}
+      ${sw("show_and_tell", "「What's this?」で見せた物を、カメラで見て教える（その時の写真を AI に送ります。保存はしません）")}
       ${num("face_match_threshold", "顔の見分けの厳しさ（0〜1）", 0.01)}
       ${num("voice_match_threshold", "声の見分けの厳しさ（0〜1）", 0.01)}
     </div>

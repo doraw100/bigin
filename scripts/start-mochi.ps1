@@ -1,5 +1,7 @@
 ﻿# Mochi をダブルクリックで起動するためのスクリプト（Windows 用）。
 # start-mochi.cmd から呼ばれます。API キーはこのファイルには書きません。
+# -Phone を付けると（start-mochi-phone.cmd）、スマホをマイク・スピーカー・カメラにして話します。
+param([switch]$Phone)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -68,5 +70,12 @@ if ($azureVoice -and $env:AZURE_SPEECH_KEY -and $env:AZURE_SPEECH_REGION) {
     $cloudArgs += @("--azure-voice", $azureVoice, "--azure-pitch", $azurePitch)
 }
 
-& $python -m mochi run --no-camera --stt-model base.en --voice $voice --pitch $pitch @cloudArgs
+# スマホモード：スマホの Chrome で https://<このPC>:8443/phone を開く。カメラもスマホのものを使う
+$modeArgs = @("--no-camera")
+if ($Phone) {
+    $modeArgs = @("--phone")
+    Write-Host "スマホモードで起動します（パソコンのマイクとスピーカーは使いません）。" -ForegroundColor Green
+}
+
+& $python -m mochi run --stt-model base.en --voice $voice --pitch $pitch @modeArgs @cloudArgs
 Read-Host "Mochi が止まりました。Enter キーで閉じます"

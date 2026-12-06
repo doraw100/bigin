@@ -1,5 +1,6 @@
 """The child pauses, the robot starts thinking, the child keeps talking:
-the reply is cancelled and made again with all of the child's words."""
+the reply is cancelled and made again with all of the child's words (unless the new words
+were only "Huh?" or the like: then the reply goes on, see test_resume.py)."""
 
 import threading
 import time
@@ -52,11 +53,13 @@ def test_child_keeps_talking_while_robot_thinks(tmp_path):
     t.start()
     assert llm.thinking.wait(1)
     robot._speech_started()          # child starts talking again before the robot speaks
+    rest = np.zeros(1600, dtype=np.float32)
+    robot._utterance(rest)           # their new words: not "Huh?", so think again
     t.join(2)
     assert robot._pending and robot._pending[0] == "I have a dog"
     assert robot.conversation.messages == []  # the cancelled turn left nothing behind
 
-    robot._on_audio(audio)           # the rest of the sentence arrives
+    robot._on_audio(robot.events.get_nowait()[1])  # the main loop takes the rest of the sentence
     last_user = [m for m in llm.calls[-1] if m["role"] == "user"][-1]["content"]
     assert last_user.endswith("I have a dog and his name is Pochi")
     assert robot._pending is None

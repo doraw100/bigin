@@ -27,6 +27,27 @@ def start_app_server(robot: Robot, host: str, port: int) -> None:
     print(f"保護者アプリ: http://<このPCのIPアドレス>:{port}  (同じPCなら http://localhost:{port})")
 
 
+def start_phone_server(robot: Robot, host: str, port: int, data_dir: Path) -> None:
+    """The same app over https: phones allow the mic and camera only on https pages."""
+    import uvicorn
+
+    from .admin.api import create_app
+    from .phone import ensure_certificate, lan_addresses
+
+    addresses = lan_addresses()
+    cert, key = ensure_certificate(data_dir / "tls", addresses)
+    server = uvicorn.Server(uvicorn.Config(create_app(robot), host=host, port=port, log_level="warning",
+                                           ssl_certfile=str(cert), ssl_keyfile=str(key)))
+    threading.Thread(target=server.run, name="phone-app", daemon=True).start()
+    where = addresses[0] if addresses else "<このPCのIPアドレス>"
+    print("", flush=True)
+    print("スマホを Mochi にするときは、スマホの Chrome でこのアドレスを開いてください:", flush=True)
+    print(f"    https://{where}:{port}/phone", flush=True)
+    print("（初回は「この接続ではプライバシーが保護されません」と出ます。"
+          "「詳細設定」→「アクセスする」で進めます。家の中だけの接続です）", flush=True)
+    print("", flush=True)
+
+
 def chat(robot: Robot) -> None:
     people = {p["name"].lower(): p["id"] for p in robot.db.list_people()}
     current: int | None = next(iter(people.values()), None)
@@ -75,6 +96,9 @@ def main() -> None:
     parser.add_argument("--no-mic", action="store_true")
     parser.add_argument("--no-camera", action="store_true")
     parser.add_argument("--no-app", action="store_true")
+    parser.add_argument("--phone", action="store_true",
+                        help="use a phone (Chrome, https://<PC>:PHONE_PORT/phone) as mic, speaker and camera")
+    parser.add_argument("--phone-port", type=int, default=8443)
     parser.add_argument("--stt-model", default="base.en",
                         help="faster-whisper model, e.g. tiny.en (fastest, English only), base.en (more accurate), small, small.en")
     parser.add_argument("--stt-language", default="en",
@@ -136,6 +160,15 @@ def main() -> None:
             else:
                 print("Azure のキーがないため、パソコンの声（Kokoro）で話します。", flush=True)
         v = robot.speaker.voice
+        if args.phone:
+            from .phone import PhoneLink
+
+            if not hasattr(v, "_play_remote"):
+                raise SystemExit("スマホで話すには Kokoro か Azure の声が必要です")
+            robot.phone = PhoneLink()
+            v.sink = robot.phone  # the voice comes out of the phone
+            if getattr(v, "fallback", None) is not None:
+                v.fallback.sink = robot.phone
         if hasattr(robot.llm, "prewarm"):
             from .persona import build_system_prompt
 
@@ -149,6 +182,10 @@ def main() -> None:
             v.cache_dir = Path(args.data) / "voice_cache"  # made voices are kept for next time
             # Every reply starts with a reaction: make them (and frequent lines) ready now.
             v.prepare_phrases(REACTIONS + COMMON_LINES + (BUDGET_LINE, LIMIT_LINE, REDIRECT_LINE))
+            from .audio.singing import Singer
+
+            robot.singer = Singer(v, v.cache_dir)
+            robot.singer.prepare_all()  # songs are made in the background (once; kept on disk)
         print(f"声: {getattr(v, 'voice', type(v).__name__)}  高さ {getattr(v, 'pitch', 1.0)}  "
               f"話す速さ {v.rate}  （ふつう = 1.0）", flush=True)
         print(f"聞き取り: {args.stt_model}  話し終わりの待ち時間 {s.end_of_turn_silence_ms / 1000} 秒  "
@@ -171,12 +208,24 @@ def main() -> None:
         return
 
     if not args.no_mic:
-        robot.enable_microphone(args.stt_model, language=None if args.stt_language == "auto" else args.stt_language)
+        robot.enable_microphone(args.stt_model, language=None if args.stt_language == "auto" else args.stt_language,
+                                remote=args.phone)
     if not args.no_camera:
         try:
-            robot.enable_camera(args.camera_device)
+            robot.enable_camera(None if args.phone else args.camera_device)
         except FileNotFoundError as e:
             print(f"カメラなしで起動します: {e}")
+    if robot.phone is not None:
+        robot.phone.mic, robot.phone.camera = robot.mic, robot.camera
+        if robot.mic is not None:
+            robot.mic.speaking_now = robot.phone.speaking
+            robot.mic.echo_now = robot.phone.echo_audible
+            robot.mic.echo_percentile = 90
+            robot.mic.barge_min_rms = 0.15
+            # The phone's mic turns quiet sounds up (auto gain): a voice near it is ~0.4, small
+            # noises and far-away talk ~0.03-0.08. Quieter than this is not someone talking to Mochi.
+            robot.voice_floor = 0.1
+        start_phone_server(robot, args.host, args.phone_port, Path(args.data))
     print(f"{robot.settings().robot_name} が起きました。Ctrl+C で終了します。")
     try:
         robot.run()

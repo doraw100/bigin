@@ -38,6 +38,14 @@ class WhisperSTT:
         # Words this family uses (names, pets, favorite things): heard correctly more often.
         self.hotwords = ""
 
+    def warm_up(self) -> None:
+        """Run both parts once now (the voice finder and Whisper itself): the first real
+        sentence was ~3 s slow otherwise. Silence alone skips Whisper (nothing to hear)."""
+        quiet = np.zeros(16000, dtype=np.float32)
+        list(self.model.transcribe(quiet, language=self.language or "en", beam_size=1, vad_filter=False,
+                                   without_timestamps=True)[0])
+        self.transcribe(quiet)
+
     def transcribe(self, audio: np.ndarray) -> str:
         prompt = ("A child talking to a friendly robot named Mochi in English." if self.language == "en"
                   else "A child talking to a friendly robot named Mochi, in English or Japanese.")
@@ -51,7 +59,22 @@ class WhisperSTT:
             without_timestamps=True, condition_on_previous_text=False,  # faster, fine for short turns
             initial_prompt=prompt, hotwords=self.hotwords or None,
         )
-        return " ".join(s.text.strip() for s in segments if not made_up(s)).strip()
+        return " ".join(s.text.strip() for s in segments
+                        if not made_up(s) and not repeats_hint(s.text)).strip()
+
+
+HINT_WORDS = ("a child talking to a friendly robot named mochi in english or japanese "
+              "i'm talking to")
+
+
+def repeats_hint(text: str) -> bool:
+    """Speech Whisper can't make out (Japanese said to someone else, mumbling) sometimes comes
+    back as the hint sentence itself: "A child talking to a friendly robot named Mochi." """
+    import re
+
+    words = re.findall(r"[a-z']+", text.lower())
+    hint = set(HINT_WORDS.split())
+    return len(words) >= 4 and sum(w in hint for w in words) / len(words) >= 0.8         and "child" in words and "robot" in words
 
 
 def made_up(segment) -> bool:

@@ -53,7 +53,7 @@ class Conversation:
 
     # -- public API ------------------------------------------------------
     def hear(self, text: str, person_id: int | None, on_text: Callable[[str], None],
-             should_stop: Callable[[], bool] | None = None) -> str:
+             should_stop: Callable[[], bool] | None = None, image: bytes | None = None) -> str:
         """A person said something. Streams the robot's reply into `on_text`, returns the full reply.
         If `should_stop()` turns true while thinking, the turn is undone and TurnCancelled raised."""
         text = redact_personal_info(text.strip())
@@ -62,7 +62,7 @@ class Conversation:
         person = self.db.get_person(person_id) if person_id else None
         label = person["name"] if person else "unknown"
         return self._turn(f"[{label}] {text}", person, on_text, log_speaker="person", log_text=text,
-                          should_stop=should_stop)
+                          should_stop=should_stop, image=image)
 
     def event(self, description: str, person_id: int | None, on_text: Callable[[str], None]) -> str:
         """Something happened (someone arrived, long silence...). The robot may start talking."""
@@ -113,7 +113,8 @@ class Conversation:
 
     # -- internals ---------------------------------------------------------
     def _turn(self, user_text: str, person: dict | None, on_text: Callable[[str], None],
-              log_speaker: str, log_text: str, should_stop: Callable[[], bool] | None = None) -> str:
+              log_speaker: str, log_text: str, should_stop: Callable[[], bool] | None = None,
+              image: bytes | None = None) -> str:
         with self._lock:
             s = self.load_settings()
             now = self.clock()
@@ -135,7 +136,16 @@ class Conversation:
                 self.session_id = self.db.start_session()
 
             started = time.monotonic()
-            added = [{"role": "user", "content": user_text}]
+            content: str | list = user_text
+            if image is not None:
+                import base64
+
+                # Kept in the conversation like any other turn (the history is never edited),
+                # never saved anywhere.
+                content = [{"type": "text", "text": f"{user_text}\n<image>What your camera sees right now.</image>"},
+                           {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                        "data": base64.b64encode(image).decode("ascii")}}]
+            added = [{"role": "user", "content": content}]
             if self.speaker_context != person_id:
                 memories = self.db.memories(person_id) if person_id else []
                 added.append({"role": "system", "content": build_context_note(person, memories, now)})
@@ -179,7 +189,11 @@ class Conversation:
             label = person["name"] if person else ("event" if log_speaker == "event" else "unknown")
             self.transcript += [f"{label}: {log_text}", f"{s.robot_name}: {text}"]
             self.last_activity = self.clock()
-            self.last_robot_question_at = self.last_activity if text.rstrip().endswith("?") else None
+            waiting = not text and "[listen]" in (reply.text or "")
+            # [listen]: the words were for someone else. Wait for the child as if the robot had
+            # asked something (if they stay quiet, it gently helps once, as after a question).
+            self.last_robot_question_at = (self.last_activity if waiting or text.rstrip().endswith("?")
+                                           else None)
             self.nudged = False
             return text
 

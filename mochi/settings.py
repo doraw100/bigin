@@ -25,6 +25,12 @@ class Settings(BaseModel):
     speech_rate: float = Field(default=0.9, ge=0.5, le=1.5)
     end_of_turn_silence_ms: int = Field(default=1200, ge=400, le=4000)
     barge_in: bool = True
+    # Someone talking while clearly turned away from the robot (to a parent, a sibling) does not
+    # stop it. Only when the camera sees every face in view turned away.
+    ignore_side_talk: bool = True
+    # "What's this?": when the child asks about something, the camera's picture goes to the AI
+    # (only for that question; pictures are never saved)
+    show_and_tell: bool = True
 
     # Robot-initiated talk
     proactive_enabled: bool = True

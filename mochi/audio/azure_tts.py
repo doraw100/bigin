@@ -88,6 +88,28 @@ class AzureVoice(KokoroVoice):
                 f"<voice name='{self.voice}'><prosody rate='{percent:+d}%'>{escape(text)}</prosody>"
                 f"</voice></speak>")
 
+    def sing_word(self, word: str, hz: float) -> np.ndarray:
+        """One word of a song, said at this pitch (Azure keeps the voice natural when the pitch
+        changes, unlike shifting the sound afterwards). A single capital letter is said as a letter."""
+        lang = "-".join(self.voice.split("-")[:2]) or "en-US"
+        inner = (f"<say-as interpret-as='characters'>{escape(word)}</say-as>"
+                 if len(word) == 1 and word.isupper() and word != "I" else escape(word))
+        ssml = (f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{lang}'>"
+                f"<voice name='{self.voice}'><prosody pitch='{hz:.0f}Hz' rate='-10%'>{inner}</prosody>"
+                f"</voice></speak>")
+        r = self._http().post(API_URL.format(region=self._region), content=ssml.encode("utf-8"),
+                              headers={"Ocp-Apim-Subscription-Key": self._key,
+                                       "Content-Type": "application/ssml+xml",
+                                       "X-Microsoft-OutputFormat": "raw-24khz-16bit-mono-pcm",
+                                       "User-Agent": "mochi-robot"})
+        if r.status_code != 200:
+            raise RuntimeError(f"Azure {r.status_code}: {r.text[:200]}")
+        if self.on_usage:
+            self.on_usage(self.voice, len(word), 0.0)
+        pcm = r.content
+        audio = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+        return silence_edges(audio, self.SAMPLE_RATE)
+
     def _synthesize(self, text: str):
         from ..text_utils import split_feeling
 

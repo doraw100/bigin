@@ -87,3 +87,29 @@ def test_robot_echo_at_the_same_loudness_does_not_stop_it():
 def test_child_clearly_louder_than_the_echo_stops_it():
     _mic, _utts, barges = run_mic(tone(0.05, 60) + tone(0.2, 12))
     assert barges
+
+
+def test_floor_ignores_small_sounds_when_the_echo_is_almost_gone():
+    # Phone: echo canceller leaves ~0.001; a little leftover (0.05) must not stop the robot.
+    def run(level):
+        utterances, barges = [], []
+        mic = Microphone(utterances.append, end_silence_ms=300, remote=True)
+        mic.barge_min_rms = 0.15
+        mic.on_barge_in = lambda: barges.append(1) or True
+        mic.robot_speaking.set()
+        for f in tone(0.001, 40) + tone(level, 12):
+            mic._q.put(f)
+        real_get = mic._q.get
+
+        def get(timeout=None):
+            if mic._q.empty():
+                mic._stop.set()
+                raise __import__("queue").Empty
+            return real_get(timeout=timeout)
+
+        mic._q.get = get
+        mic._run()
+        return barges
+
+    assert run(0.05) == []
+    assert run(0.35) == [1]

@@ -124,6 +124,18 @@ def redact_personal_info(text: str) -> str:
     return _PHONE.sub("[number]", text)
 
 
+_SHOWING = re.compile(
+    r"\bwhat(?:'s|s| is| are)\s+(?:this|that|these|those|it)\b|\blook\b|\blooking at\b"
+    r"|\b(?:can|do) you see\b|\bguess what\b|\bthis is (?:my|a|an)\b|\bsee (?:this|that|my)\b"
+    r"|\bi(?:'m| am) (?:holding|showing)\b|\bwhat colou?r is\b|\bhow many\b",
+    re.IGNORECASE)
+
+
+def is_showing(text: str) -> bool:
+    """The child seems to be showing the robot something ("What's this?", "Look!")."""
+    return bool(_SHOWING.search(text))
+
+
 def is_echo(heard: str, said: str, share: float = 0.6) -> bool:
     """Did the mic just hear the robot itself? True if most of the heard words are words the
     robot was saying ("Ha ha!" while it said "Ha ha! No rush...")."""
@@ -132,3 +144,28 @@ def is_echo(heard: str, said: str, share: float = 0.6) -> bool:
     if not heard_words or not said_words:
         return False
     return sum(w in said_words for w in heard_words) / len(heard_words) >= share
+
+
+# Little sounds people make while waiting ("あれ？" is often heard as "Are?" or "Huh?"), and calls
+# to get the robot's attention. Hearing only these, the robot goes on with what it was saying.
+# "wait" and "stop" are not here: they mean the child wants the robot to stop.
+_FILLERS = {"huh", "hmm", "hm", "hmmm", "mm", "um", "umm", "uh", "uhh", "ah", "aah", "oh", "eh", "er",
+            "are", "arere", "ara", "ano", "eto", "ehh", "what", "hello", "hey", "hi", "yeah", "you",
+            "there", "anybody", "is", "can", "hear", "me", "okay", "ok"}
+
+
+def is_filler(heard: str, before: str = "", names: tuple[str, ...] = ()) -> bool:
+    """True if the words don't need a new answer: a little sound ("Huh?", "Are?"), a call
+    ("Mochi?", "Hello?"), or the child saying again what the robot is already answering
+    ("Mochi, I like red." after "I like red.")."""
+    names_low = {n.lower() for n in names if n}
+    words = [w for w in re.findall(r"[a-z']+", heard.lower()) if w not in names_low]
+    if not words:
+        return True  # nothing but the robot's name (or nothing at all)
+    if len(words) <= 4 and all(w in _FILLERS for w in words):
+        return True
+    said_before = re.findall(r"[a-z']+", before.lower())
+    if said_before and len(words) >= 2:
+        same = sum(w in set(said_before) for w in words) / len(words)
+        return same >= 0.8 and len(words) <= len(said_before) + 1
+    return False

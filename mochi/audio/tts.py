@@ -537,6 +537,9 @@ class KokoroVoice(Voice):
     def _say(self, text: str) -> None:
         self.play(self.synthesize(text))
 
+    # Where the sound goes instead of this computer's speaker, e.g. a phone (mochi/phone.py).
+    sink = None
+
     def play(self, audio) -> None:
         """Play through one output stream that stays open, in small blocks so barge-in is quick.
         Opening a new stream for every sentence adds delay and can click at the start."""
@@ -553,6 +556,9 @@ class KokoroVoice(Voice):
             ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
             audio[:fade] *= ramp
             audio[-fade:] *= ramp[::-1]
+        if self.sink is not None:
+            self._play_remote(audio)
+            return
         stream = self._output()
         block = self.SAMPLE_RATE // 20  # 50 ms
         for start in range(0, len(audio), block):
@@ -567,6 +573,18 @@ class KokoroVoice(Voice):
                 return
             stream.write(audio[start:start + block].reshape(-1, 1))
         time.sleep(stream.latency)  # let the last block actually come out of the speaker
+
+    def _play_remote(self, audio) -> None:
+        """Send the sentence to the phone, then wait about as long as it takes to say it,
+        so barge-in and "the robot is talking" work as with the computer's speaker."""
+        import time
+
+        until = self.sink.play(audio, self.SAMPLE_RATE)  # time.monotonic() to return at
+        while time.monotonic() < until:
+            if self._stop.is_set():
+                self.sink.clear()
+                return
+            time.sleep(0.02)
 
     def _output(self):
         if self._stream is None:
@@ -605,24 +623,39 @@ class Speaker:
         self._q: queue.Queue[str | None] = queue.Queue()
         self._ready: queue.Queue[tuple[int, object]] = queue.Queue(maxsize=2)
         self._generation = 0  # bumped on interrupt; prepared audio from before is thrown away
+        self._current = None  # the sentence being said now (as given to say())
+        self._preparing = None  # the sentence whose sound is being made now
         self._idle = threading.Event()
         self._idle.set()
         threading.Thread(target=self._prepare_loop, name="speaker-prepare", daemon=True).start()
         threading.Thread(target=self._play_loop, name="speaker", daemon=True).start()
 
-    def say(self, sentence: str) -> None:
+    def say(self, sentence) -> None:
+        """A sentence to say, or a song (an object with `render()` that gives its sound)."""
         self._idle.clear()
         self._q.put(sentence)
 
-    def interrupt(self) -> None:
-        """Child started talking: drop everything queued and stop speaking."""
+    # True while a song is playing (children sing along: that is not talking over the robot).
+    singing = False
+
+    def interrupt(self) -> list:
+        """Child started talking: drop everything queued and stop speaking.
+        Returns what was not said yet (the sentence cut off first), to say later if wanted."""
         self._generation += 1
+        unsaid = [self._current] if self._current is not None else []
+        ready: list = []
+        queued: list = []
         # Keep the "done" markers that wait() is waiting for; drop only sentences.
-        if _drain(self._q, keep=lambda item: item is None):
+        if _drain(self._ready, keep=lambda item: item[1] is None, into=ready):
+            self._ready.put((self._generation, None, None))
+        if _drain(self._q, keep=lambda item: item is None, into=queued):
             self._q.put(None)
-        if _drain(self._ready, keep=lambda item: item[1] is None):
-            self._ready.put((self._generation, None))
+        unsaid += [orig for _, item, orig in ready if item is not None]
+        if self._preparing is not None:
+            unsaid.append(self._preparing)  # being made right now
+        unsaid += [item for item in queued if item is not None]
         self.voice.stop()
+        return unsaid
 
     def wait(self, timeout: float | None = None) -> bool:
         self._q.put(None)  # marker: becomes idle once everything before it is spoken
@@ -631,20 +664,25 @@ class Speaker:
     def _prepare_loop(self) -> None:
         while True:
             item = self._q.get()
-            generation = self._generation
+            generation, original = self._generation, item
             if item is not None:
+                self._preparing = item
                 try:
-                    item = self.voice.prepare(item)
+                    item = SongSound(item.render()) if hasattr(item, "render") else self.voice.prepare(item)
                 except Exception:
                     log.exception("speech failed")
                     continue
+                finally:
+                    self._preparing = None
+                if generation != self._generation:
+                    continue  # interrupted while it was being made (interrupt() kept it)
                 if len(item) == 0:
                     continue  # e.g. a lone [feeling] tag: nothing to say
-            self._ready.put((generation, item))
+            self._ready.put((generation, item, original))
 
     def _play_loop(self) -> None:
         while True:
-            generation, item = self._ready.get()
+            generation, item, original = self._ready.get()
             if item is None:
                 if self._q.empty() and self._ready.empty():
                     self._idle.set()
@@ -655,17 +693,34 @@ class Speaker:
                 continue  # made before the child interrupted
             if self.on_start:
                 self.on_start()
+            song = isinstance(item, SongSound)
+            self.singing, self._current = song, original
             try:
-                self.voice.play(item)
+                self.voice.play(item.audio if song else item)
             except Exception:
                 log.exception("speech failed")
+            finally:
+                self.singing, self._current = False, None
 
 
-def _drain(q: queue.Queue, keep: Callable[[object], bool]) -> bool:
-    """Empty the queue; return True if any item matching `keep` was in it."""
+class SongSound:
+    """A song made and ready to play (played like a sentence, but long)."""
+
+    def __init__(self, audio) -> None:
+        self.audio = audio
+
+    def __len__(self) -> int:
+        return len(self.audio)
+
+
+def _drain(q: queue.Queue, keep: Callable[[object], bool], into: list | None = None) -> bool:
+    """Empty the queue (into `into`, if given); return True if any item matching `keep` was in it."""
     kept = False
     try:
         while True:
-            kept = keep(q.get_nowait()) or kept
+            item = q.get_nowait()
+            if into is not None:
+                into.append(item)
+            kept = keep(item) or kept
     except queue.Empty:
         return kept
