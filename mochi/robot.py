@@ -28,6 +28,10 @@ from .text_utils import SentenceChunker, is_echo, is_filler, is_showing, strip_f
 
 log = logging.getLogger(__name__)
 
+# Short words ("Yes!", "Hello!") are too short to know the voice, and the face is often out of
+# view: someone recognized this recently is most likely still the one talking.
+SPEAKER_MEMORY_S = 120.0
+
 
 @dataclass
 class Status:
@@ -333,7 +337,7 @@ class Robot:
             person_id = person_id or before_person
         if not text:
             return
-        self._answer(text, person_id, timer)
+        self._answer(text, self._same_speaker(person_id), timer)
 
     def _utterance(self, audio: np.ndarray) -> None:
         """Mic thread: someone finished saying something."""
@@ -545,6 +549,16 @@ class Robot:
         elif hasattr(self.llm, "warm"):
             self.llm.warm()  # open the connection to the AI while the child is still talking
 
+    def _same_speaker(self, person_id: int | None) -> int | None:
+        """Unknown speaker: the person recognized a moment ago, if any (see SPEAKER_MEMORY_S)."""
+        if person_id is not None:
+            return person_id
+        last = getattr(self, "_last_speaker", None)
+        if last and time.monotonic() - last[1] < SPEAKER_MEMORY_S:
+            log.info("speaker not recognized; assuming person %s is still talking", last[0])
+            return last[0]
+        return None
+
     def _visible_matches(self):
         from .people import Match
 
@@ -553,6 +567,8 @@ class Robot:
     def _respond(self, produce: Callable[[Callable[[str], None]], str], person_id: int | None,
                  heard: str = "", timer: TurnTimer | None = None, cancellable: bool = False) -> None:
         self.status.current_person = person_id
+        if person_id is not None:
+            self._last_speaker = (person_id, time.monotonic())
         if heard:
             self.status.last_heard = heard
         self._timer = timer

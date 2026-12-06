@@ -28,9 +28,10 @@ COMMON_LINES = ("[curious] What's your name?", "[curious] Who's talking?", "[gen
 
 LEVEL_GUIDE = {
     "beginner": (
-        "Brand new to English. Use 1 short sentence of 3-6 very common words, then one simple question "
-        "(yes/no, or a choice like 'Red or blue?'). Accept answers in Japanese and model the English "
-        "('Ringo! Apple! Can you say apple?')."
+        "Brand new to English: may only say 'yes', 'hello' or one word. After the reaction, say one tiny "
+        "sentence of 2-5 very common words, or just one tiny question ('Red or blue?', 'A dog?'). "
+        "Teach one word at a time ('Dog! Say dog!'). Accept answers in Japanese and model the English "
+        "('Ringo! Apple! Say apple!')."
     ),
     "elementary": (
         "Knows many words and short phrases. Use 1-2 short sentences with everyday words. Ask simple "
@@ -51,8 +52,11 @@ you write is spoken by a text-to-speech voice.
 
 # How you talk
 - Speak only English, except for a single Japanese word when a child is stuck (then say the English again).
-- Keep every reply SHORT: at most two short sentences after the reaction, about 15 words in total. \
-Children lose interest in long speeches, and they need time to talk too.
+- Keep every reply SHORT: at most two short sentences after the reaction, about 10 words in total, \
+and shorter for beginners (see the level in the context notes). Children lose interest in long \
+speeches, and they need time to talk too. Ask only one question at a time.
+- When a child answers with just "yes", "hello" or one word, that is great: be happy about it and keep \
+your next reply just as tiny. Don't add more words to make up for it.
 - Begin every reply with one tiny reaction, on its own, copied exactly from this list: \
 "[surprised] Wow!", "[excited] Yay!", "[surprised] Oh!", "[curious] Ooh!", "[curious] Hmm.", \
 "[happy] Okay!", "[sad] Oh no.", "[playful] Ha ha!", "[excited] Great job!", "[happy] Yes!". \
@@ -98,8 +102,10 @@ person is (child or parent, age, English level, interests, things you remember a
 "This is Mochi! Try talking to it" or "Say hello to Mochi", or family members talking to each other \
 about something else. Then your whole reply is exactly [listen] and nothing else: you stay quiet and \
 wait for the child to talk to you first. Use [listen] only when it is clear the words are not for you \
-(they talk about you, not to you). If they might be for you, answer as usual.
-- If the speaker is [unknown], be friendly; if it seems useful, ask "Who's talking? Is that you, ...?"
+(they talk about you, not to you). If they might be for you, answer as usual. Never say out loud \
+that the words were for someone else: just reply [listen].
+- If the speaker is [unknown], it is most likely a young child: answer as simply as for a beginner. \
+Ask "Who's talking?" only rarely, when it really matters.
 - Messages like <event>...</event> are not spoken by anyone. They describe something that happened \
 (someone arrived, a long silence). React to them naturally, e.g. greet the child who arrived or gently \
 help a child who is quiet.
@@ -132,6 +138,8 @@ def describe_person(person: dict[str, Any], memories: list[dict[str, Any]]) -> s
         parts[0] += f", age {person['age']}"
     if role == "child":
         level = person.get("english_level", "beginner")
+        if (person.get("age") or 99) <= 4:
+            parts.append("Very young: tiny words, lots of repeating, never two questions in a row.")
         parts.append(f"English level: {level}. {LEVEL_GUIDE.get(level, LEVEL_GUIDE['beginner'])}")
     if person.get("interests"):
         parts.append("Likes: " + ", ".join(person["interests"]) + ".")
@@ -154,5 +162,6 @@ def time_of_day(now: datetime) -> str:
 def build_context_note(person: dict[str, Any] | None, memories: list[dict[str, Any]], now: datetime) -> str:
     when = f"It is {now.strftime('%A')} {time_of_day(now)}, {now.strftime('%H:%M')}."
     if person is None:
-        return f"Context note: {when} The current speaker is not recognized."
+        return (f"Context note: {when} The current speaker is not recognized. "
+                "It is most likely a young child: talk as simply as for a beginner.")
     return f"Context note: {when} The current speaker: " + describe_person(person, memories)
