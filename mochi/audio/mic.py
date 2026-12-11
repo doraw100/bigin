@@ -119,6 +119,11 @@ class Microphone:
         # Called when the child has been quiet for EARLY_MS (they have probably finished): the
         # words can be recognized while still waiting to be sure, so the answer comes sooner.
         self.on_early: Callable[[np.ndarray], None] | None = None
+        # A recognizer that can take the voice while the child is still talking (begin, add,
+        # cancel; Gemini): when they stop, only the last bit is left to send.
+        self.stream = None
+        self._streamed: list | None = None  # the VAD's frame list being sent
+        self._sent = 0  # frames of it already sent
         self.robot_speaking = threading.Event()
         # With a phone as the speaker, the phone knows best when the voice is really coming out
         # (Wi-Fi and the phone's own delay): "is it talking now?" and "is the echo audible now?".
@@ -182,6 +187,26 @@ class Microphone:
         finally:
             self.paused.clear()
 
+    def _follow(self, utterance: np.ndarray | None) -> None:
+        """Send the utterance to the recognizer as it is being said (see `stream`)."""
+        frames = self.vad._frames
+        if utterance is not None:  # finished: the rest goes with transcribe()
+            self._streamed, self._sent = None, 0
+            return
+        if not frames:  # dropped (too short): it was only a noise
+            if self._streamed is not None:
+                self.stream.cancel()
+                self._streamed, self._sent = None, 0
+            return
+        if frames is not self._streamed:
+            if not self.vad.enough_speech:
+                return  # wait until it is clearly a voice (a click would only cost a turn)
+            self._streamed, self._sent = frames, 0  # a new utterance
+            self.stream.begin()
+        if len(frames) > self._sent:
+            self.stream.add(np.concatenate(frames[self._sent:]).astype(np.float32))
+            self._sent = len(frames)
+
     def _run(self) -> None:
         def callback(indata, frames, t, status):  # noqa: ARG001
             self._q.put(indata[:, 0].copy())
@@ -232,6 +257,8 @@ class Microphone:
                     continue
                 recent, heard = [], []
                 utterance = self.vad.feed(frame)
+                if self.stream is not None:
+                    self._follow(utterance)
                 if (utterance is None and self.on_early is not None and self.vad.enough_speech
                         and self.vad.silence_frames == self.early_frames < self.vad.end_frames):
                     self.on_early(self.vad.collected())

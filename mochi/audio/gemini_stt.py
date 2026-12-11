@@ -4,9 +4,11 @@ Hears English and Japanese (and the two mixed) without slowing down, unlike Whis
 robot, where also hearing Japanese took about twice as long (2026-12-11).
 
 One connection is kept open and reused (opening one takes a moment); a connection may stay
-open for 10 minutes, so a fresh one is made before that. The utterance is sent as one "turn"
-(the robot's own microphone code already decided where it starts and ends). If Gemini can't be
-reached, the words come from the fallback recognizer (Whisper) instead.
+open for 10 minutes, so a fresh one is made before that. Each utterance is one "turn" (the
+robot's own microphone code decides where it starts and ends). The microphone sends the voice
+while the child is still talking (begin / add), so when they stop only the last bit is left to
+send and the words come back sooner. If Gemini can't be reached, the words come from the
+fallback recognizer (Whisper) instead.
 
 The API key comes from the GEMINI_API_KEY environment variable (set-gemini-key.cmd); it is
 never written to a file. With the free tier, Google may use the audio to improve its products
@@ -40,6 +42,21 @@ def tidy(parts: list[str]) -> str:
     return " ".join(p for p in parts if p).strip().lstrip("。、,. ").strip()
 
 
+END, CANCEL = "end", "cancel"
+HEAD = 160  # first 10 ms: enough to tell whether an audio is the one being sent
+
+
+class _Turn:
+    """One utterance on its way to Gemini."""
+
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.samples = 0
+        self.head: np.ndarray | None = None
+        self.closed = False
+        self.future = None
+
+
 class GeminiSTT:
     """Same interface as WhisperSTT: transcribe(audio) -> text."""
 
@@ -56,6 +73,9 @@ class GeminiSTT:
         self._cm = None
         self._opened = 0.0
         self._refused = False
+        self._lock: asyncio.Lock | None = None  # made on the loop's own thread
+        self._turn: _Turn | None = None  # the utterance being sent right now
+        self._turn_lock = threading.Lock()
         self._loop = asyncio.new_event_loop()
         threading.Thread(target=self._loop.run_forever, name="gemini-stt", daemon=True).start()
 
@@ -114,16 +134,33 @@ class GeminiSTT:
             self._opened = time.monotonic()
         return self._session
 
-    async def _transcribe(self, audio: np.ndarray) -> str:
+    async def _run_turn(self, turn: "_Turn") -> str:
+        """Send one utterance (as it arrives) and return the words Gemini heard in it."""
         from google.genai import types
 
-        session = await self._ready()
-        data = pcm16(audio)
-        await session.send_realtime_input(activity_start=types.ActivityStart())
-        for i in range(0, len(data), CHUNK * 2):
-            await session.send_realtime_input(
-                audio=types.Blob(data=data[i:i + CHUNK * 2], mime_type=f"audio/pcm;rate={RATE}"))
-        await session.send_realtime_input(activity_end=types.ActivityEnd())
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:  # one turn at a time on the connection
+            try:
+                session = await self._ready()
+                await session.send_realtime_input(activity_start=types.ActivityStart())
+                while True:
+                    item = await turn.queue.get()
+                    if isinstance(item, str):
+                        break
+                    data = pcm16(item)
+                    for i in range(0, len(data), CHUNK * 2):
+                        await session.send_realtime_input(
+                            audio=types.Blob(data=data[i:i + CHUNK * 2], mime_type=f"audio/pcm;rate={RATE}"))
+                await session.send_realtime_input(activity_end=types.ActivityEnd())
+                # Read the answer even for a cancelled turn, or it would be taken for the next one.
+                text = await asyncio.wait_for(self._receive(session), self.timeout)
+            except BaseException:
+                await self._close()  # its state is unknown now: start fresh next time
+                raise
+        return "" if item == CANCEL else text
+
+    async def _receive(self, session) -> str:
         parts: list[str] = []
         started = interim = False
         while True:
@@ -160,6 +197,46 @@ class GeminiSTT:
             future.cancel()  # don't leave it waiting on the connection
             raise
 
+    # -- sending while the child talks (called from the microphone thread) ----------
+    def _start(self) -> "_Turn":
+        turn = _Turn()
+        turn.future = asyncio.run_coroutine_threadsafe(self._run_turn(turn), self._loop)
+        return turn
+
+    def _put(self, turn: "_Turn", item) -> None:
+        self._loop.call_soon_threadsafe(turn.queue.put_nowait, item)
+
+    def _finish(self, turn: "_Turn", how: str) -> None:
+        if not turn.closed:
+            turn.closed = True
+            self._put(turn, how)
+
+    def begin(self) -> None:
+        """Someone started talking: open a turn (a half-said one before it is dropped)."""
+        if self._refused:
+            return
+        with self._turn_lock:
+            old, self._turn = self._turn, self._start()
+        if old is not None:
+            self._finish(old, CANCEL)
+
+    def add(self, audio: np.ndarray) -> None:
+        """More of what they are saying."""
+        turn = self._turn
+        if turn is None or turn.closed or not len(audio):
+            return
+        if turn.head is None:
+            turn.head = np.array(audio[:HEAD], dtype=np.float32)
+        turn.samples += len(audio)
+        self._put(turn, np.array(audio, dtype=np.float32))
+
+    def cancel(self) -> None:
+        """It was only a noise: drop the open turn."""
+        with self._turn_lock:
+            turn, self._turn = self._turn, None
+        if turn is not None:
+            self._finish(turn, CANCEL)
+
     # -- the interface ---------------------------------------------------------
     def warm_up(self) -> None:
         """Open the connection now, so the first sentence isn't slower."""
@@ -172,16 +249,32 @@ class GeminiSTT:
 
     def transcribe(self, audio: np.ndarray) -> str:
         if not self._refused:
+            with self._turn_lock:
+                turn, self._turn = self._turn, None
+            # Use the turn already being sent only if it is the start of this very audio.
+            if turn is not None and (turn.closed or turn.samples > len(audio) or (
+                    turn.head is not None and not np.array_equal(turn.head, audio[:len(turn.head)]))):
+                self._finish(turn, CANCEL)
+                turn = None
+            if turn is None:
+                turn = self._start()
+            self.add_to(turn, audio[turn.samples:])
+            self._finish(turn, END)
             try:
-                return self._run(self._transcribe(audio), self.timeout)
+                return turn.future.result(self.timeout)
             except Exception as e:  # noqa: BLE001 - network, quota or key trouble: don't go deaf
+                turn.future.cancel()
                 self._note_failure(e)
-                self._run(self._close(), 2.0)
         if self.fallback is None:
             return ""
         if hasattr(self.fallback, "context"):
             self.fallback.context = self.context
         return self.fallback.transcribe(audio)
+
+    def add_to(self, turn: "_Turn", audio: np.ndarray) -> None:
+        if len(audio):
+            turn.samples += len(audio)
+            self._put(turn, np.array(audio, dtype=np.float32))
 
     def _note_failure(self, e: Exception) -> None:
         text = str(e)

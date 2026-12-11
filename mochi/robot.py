@@ -177,6 +177,8 @@ class Robot:
         self.mic.on_barge_in = self._barge_in
         self.mic.on_speech_start = self._speech_started
         self.mic.on_early = self._early
+        if hasattr(self.stt, "begin"):
+            self.mic.stream = self.stt  # Gemini hears the words while they are being said
         try:
             from .audio.speaker_id import VoiceID
 

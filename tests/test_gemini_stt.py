@@ -143,3 +143,91 @@ def test_a_wrong_key_is_not_tried_again():
     client.fail = None
     stt.transcribe(np.zeros(1600, dtype=np.float32))
     assert whisper.calls == 1 and client.configs == []
+
+
+# -- sending while the child talks ----------------------------------------------------------
+def test_words_sent_while_talking_are_not_sent_again():
+    session = FakeSession([[message("I like dogs.", finished=True)]])
+    stt = GeminiSTT(api_key="x", client=FakeClient(session))
+    audio = np.linspace(-0.5, 0.5, CHUNK * 3, dtype=np.float32)
+    stt.begin()
+    stt.add(audio[:CHUNK * 2])  # said so far
+    assert stt.transcribe(audio) == "I like dogs."
+    sent = [kw["audio"].data for kw in session.sent if "audio" in kw]
+    assert sum(len(d) for d in sent) == len(audio) * 2  # every sample once (16-bit)
+
+
+def test_a_different_audio_does_not_use_the_open_turn():
+    # The open turn is dropped (its answer read and thrown away); the audio is sent whole.
+    session = FakeSession([[message("noise", finished=True)], [message("Hello", finished=True)]])
+    stt = GeminiSTT(api_key="x", client=FakeClient(session))
+    stt.begin()
+    stt.add(np.full(CHUNK, 0.3, dtype=np.float32))
+    assert stt.transcribe(np.full(CHUNK * 2, -0.3, dtype=np.float32)) == "Hello"
+
+
+def test_a_noise_turn_is_cancelled_and_the_next_one_works():
+    session = FakeSession([[message("", finished=True)], [message("Yes", finished=True)]])
+    stt = GeminiSTT(api_key="x", client=FakeClient(session))
+    stt.begin()
+    stt.add(np.full(CHUNK, 0.3, dtype=np.float32))
+    stt.cancel()
+    audio = np.full(CHUNK, 0.2, dtype=np.float32)
+    stt.begin()
+    stt.add(audio)
+    assert stt.transcribe(audio) == "Yes"
+
+
+class Recorder:
+    def __init__(self):
+        self.log = []
+
+    def begin(self):
+        self.log.append("begin")
+
+    def add(self, audio):
+        self.log.append(len(audio))
+
+    def cancel(self):
+        self.log.append("cancel")
+
+
+def run_mic(frames, stream):
+    from mochi.audio.mic import Microphone
+
+    done = []
+    mic = Microphone(done.append, end_silence_ms=300, remote=True)
+    mic.stream = stream
+    for f in frames:
+        mic._q.put(f)
+    real_get = mic._q.get
+
+    def get(timeout=None):
+        if mic._q.empty():
+            mic._stop.set()
+            raise __import__("queue").Empty
+        return real_get(timeout=timeout)
+
+    mic._q.get = get
+    mic._run()
+    return done
+
+
+def test_mic_sends_the_voice_as_it_comes():
+    from mochi.audio.mic import FRAME
+
+    loud, quiet = np.full(FRAME, 0.2, dtype=np.float32), np.zeros(FRAME, dtype=np.float32)
+    rec = Recorder()
+    done = run_mic([loud] * 15 + [quiet] * 12, rec)
+    assert len(done) == 1 and rec.log[0] == "begin" and "cancel" not in rec.log
+    # Everything but the last frame went out while talking; transcribe() sends the rest.
+    assert sum(n for n in rec.log[1:]) == len(done[0]) - FRAME
+
+
+def test_mic_drops_a_click():
+    from mochi.audio.mic import FRAME
+
+    loud, quiet = np.full(FRAME, 0.2, dtype=np.float32), np.zeros(FRAME, dtype=np.float32)
+    rec = Recorder()
+    run_mic([quiet] * 5 + [loud] * 2 + [quiet] * 12, rec)
+    assert rec.log == []  # too short to be a voice: nothing sent
