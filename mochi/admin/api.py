@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
@@ -257,6 +257,27 @@ def create_app(robot: Robot) -> FastAPI:
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
+
+    # -- a phone as the robot (python -m mochi run --phone) -------------------
+    @app.get("/phone")
+    def phone_page():
+        return FileResponse(STATIC / "phone.html")
+
+    @app.websocket("/ws/phone")
+    async def phone_socket(ws: WebSocket):
+        await ws.accept()
+        try:
+            first = await ws.receive_json()
+        except Exception:  # noqa: BLE001 - not our page
+            await ws.close(code=4400)
+            return
+        if not isinstance(first, dict) or first.get("token") not in tokens():
+            await ws.close(code=4401, reason="ログインしてください")
+            return
+        if robot.phone is None:
+            await ws.close(code=4409, reason="Mochi がスマホモードで起動していません")
+            return
+        await robot.phone.serve(ws, getattr(robot.speaker.voice, "SAMPLE_RATE", 24000))
 
     @app.get("/manifest.webmanifest")
     def manifest():

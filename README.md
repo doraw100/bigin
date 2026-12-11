@@ -53,9 +53,24 @@ python -m mochi chat --fake    # API キーなしで、決まった返事を返�
 ```bash
 pip install -r requirements-voice.txt -r requirements-vision.txt
 pip install -r requirements-voiceid.txt   # 任意：声で家族を見分ける（入らなくても他の機能は動きます）
-python scripts/download_models.py   # 顔認識のモデルを ./models にダウンロード
+python scripts/download_models.py --voice   # 顔認識のモデルと、Kokoro の声を ./models にダウンロード
 python -m mochi run                  # --no-camera / --no-mic で一部だけでも動きます
 ```
+
+- 声は Kokoro（無料・ロボットの中で作る自然な声）。`--voice af_bella` などで変えられます。
+  Kokoro のファイルがないときは、パソコンに入っている声で話します
+- Windows ではデスクトップから使えるよう、`start-mochi.cmd`（起動）と `stop-mochi.cmd`（停止）があります
+
+### 4. スマホをロボットの代わりにする（本体ができるまでの試し方）
+パソコンの前に来なくても、スマホを持ってソファなどで話せます。スマホはマイク・スピーカー・カメラの役だけをし、聞き取り・考える・声づくりはパソコンがします。
+1. パソコンで `start-mochi-phone.cmd` をダブルクリック（中身は `python -m mochi run --phone`）
+2. 画面に出る `https://<パソコンのアドレス>:8443/phone` を、同じ Wi-Fi の Android スマホの Chrome で開く
+3. 初回は「この接続ではプライバシーが保護されません」と出るので、「詳細設定」→「アクセスする」。家の中だけで使う自作の証明書のためで、音や映像は家の外に出ません（証明書は `data/tls/` に保存）
+4. 保護者アプリの PIN を入れ、「Mochi とおはなしする」を押して、マイクとカメラを「許可」
+
+一度に使えるスマホは 1 台です。パソコンのマイクとスピーカーは使いません。
+
+スマホのカメラに物を見せて「What's this?」「Look!」と聞くと、Mochi がそれを見て英語の名前を教えます（その時の写真だけを AI に送り、保存はしません。保護者アプリの設定でオフにできます）。
 
 ## 構成
 
@@ -84,13 +99,19 @@ python -m mochi run                  # --no-camera / --no-mic で一部だけで
 | 項目 | 中身 | 速くするには |
 |---|---|---|
 | 話し終わりを待つ | 子どもが話し終えたと判断するまでの無音の時間（設定値） | 設定「話し終わりと判断するまでの間」を短くする（短すぎると話の途中で返事をしてしまいます） |
-| 聞き取り（耳） | 音声認識。いまはロボットの中の Whisper（無料） | `--stt-model base` などの小さいモデルにする、またはクラウドの音声認識に切り替える |
+| 聞き取り（耳） | 音声認識。Gemini のキーがあればクラウドの Gemini Transcribe Live 1（英語と日本語）、なければパソコンの Whisper（英語だけ） | Gemini を使う（下記）、または Whisper を `--stt-model tiny.en` などの小さいモデルにする |
 | 返事を考える（AI） | Claude が最初の 1 文を作るまで | 設定の「考える深さ」を「少なめ」にする |
 | 声にする（口） | 音声合成が話し始めるまで | 音声合成のサービスを変える |
 
-合計がいつも 3 秒を超え、「聞き取り」がいちばん長いときは、「耳」をクラウドのストリーミング音声認識
-（第一候補 Soniox、第二候補 ElevenLabs）に切り替えます。差し替えは `mochi/audio/stt.py` の `transcribe()` を
-実装した部品を 1 つ足すだけです。
+### 日本語も聞き取る（Gemini）
+
+Mochi が話すのは英語だけですが、Gemini の耳を使うと子どもの日本語や、英語と日本語のまじった言葉も聞き取れます。
+
+1. https://aistudio.google.com で Google アカウントでログインし、「Get API key」で API キーを作る
+2. `set-gemini-key.cmd` をダブルクリックし、キーを貼り付ける（キーはチャットやファイルに書かない）
+3. Mochi を起動し直す。起動時に「聞き取り: Gemini（英語と日本語…）」と出れば使えています
+
+つながらないときは、パソコンの Whisper で聞き取ります。無料枠で使うと、話した声が Google の製品改善に使われることがあります。
 
 ## AI の使い方と料金の工夫
 

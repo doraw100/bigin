@@ -1,2 +1,9 @@
 # Optional: recognize family members by voice (large download; needs PyTorch)
-resemblyzer>=0.1.4
+# On Windows with a new Python, webrtcvad has no ready-made package: install this first,
+# then resemblyzer without its dependencies:
+#   pip install webrtcvad-wheels librosa torch scipy
+#   pip install --no-deps resemblyzer
+webrtcvad-wheels
+librosa
+torch
+scipy

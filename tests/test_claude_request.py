@@ -71,3 +71,81 @@ def test_refusal_detected_without_fallback_beta():
     reply = chat.stream_reply("S", [{"role": "user", "content": "[Yui] hi"}], lambda t: None)
     assert reply.refused
     assert "fallbacks" not in seen["body"] and "anthropic-beta" not in seen["headers"]
+
+
+def test_stream_stops_when_child_keeps_talking():
+    import pytest
+
+    from mochi.llm import TurnCancelled
+
+    chat, _ = make("Hi! |What |do |you |like?")
+    pieces = []
+
+    def on_text(t):
+        pieces.append(t)
+
+    with pytest.raises(TurnCancelled) as info:
+        chat.stream_reply("S", [{"role": "user", "content": "[Yui] I like"}], on_text,
+                          should_stop=lambda: len(pieces) >= 2)
+    assert pieces == ["Hi! ", "What "]          # nothing more was spoken after the stop
+    assert info.value.usage.cache_read_tokens == 900  # the partial request still counts toward the budget
+
+
+def test_quick_reply_turns_thinking_off_on_sonnet_5_5_only():
+    chat, seen = make("Hi!")
+    chat.quick_reply = True
+    chat.stream_reply("S", [{"role": "user", "content": "hi"}], lambda t: None)
+    assert seen["body"]["thinking"] == {"type": "between_tools"}
+    assert seen["body"]["output_config"] == {"effort": "low"}
+
+    chat.model = "claude-opus-5-5"  # other models reject between_tools
+    chat.stream_reply("S", [{"role": "user", "content": "hi"}], lambda t: None)
+    assert seen["body"]["thinking"] == {"type": "adaptive"}
+
+    chat.model = "claude-haiku-5-5"  # Haiku 5.5: thinking simply turned off
+    chat.stream_reply("S", [{"role": "user", "content": "hi"}], lambda t: None)
+    assert seen["body"]["thinking"] == {"type": "disabled"}
+    chat.effort = "max"              # Haiku rejects "disabled" at xhigh / max
+    chat.stream_reply("S", [{"role": "user", "content": "hi"}], lambda t: None)
+    assert seen["body"]["thinking"] == {"type": "adaptive"}
+
+
+def test_slow_start_asks_once_more_and_uses_the_first_answer():
+    import threading
+    import time
+
+    calls = []
+    lock = threading.Lock()
+
+    def handler(request: httpx.Request):
+        with lock:
+            calls.append(time.monotonic())
+            n = len(calls)
+        if n == 1:
+            time.sleep(1.0)  # the first request is slow to start
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content=fake_stream("[happy] SLOW| one."))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                              content=fake_stream("[happy] FAST| two."))
+
+    client = anthropic.Anthropic(api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    chat = ClaudeChat("claude-sonnet-5-5", "low", 2048, False, client=client)
+    chat.hedge_after = 0.2
+    pieces = []
+    t0 = time.monotonic()
+    reply = chat.stream_reply("S", [{"role": "user", "content": "hi"}], pieces.append)
+    assert len(calls) == 2
+    assert "".join(pieces) == "[happy] FAST two." and reply.text == "[happy] FAST two."
+    assert time.monotonic() - t0 < 0.9
+
+
+def test_no_second_request_when_the_answer_starts_quickly():
+    chat, seen = make("[happy] Hi!| Bye.")
+    chat.hedge_after = 0.5
+    count = []
+    original = chat.client.messages.stream
+    chat.refusal_fallback = False
+    chat.client.messages.stream = lambda **kw: (count.append(1), original(**kw))[1]
+    pieces = []
+    chat.stream_reply("S", [{"role": "user", "content": "hi"}], pieces.append)
+    assert count == [1] and "".join(pieces) == "[happy] Hi! Bye."
