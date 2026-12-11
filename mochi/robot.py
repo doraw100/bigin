@@ -160,11 +160,16 @@ class Robot:
 
     # -- optional hardware -------------------------------------------------
     def enable_microphone(self, stt_model: str = "small", device=None, language: str | None = "en",
-                          remote: bool = False) -> None:
+                          remote: bool = False, cloud: bool = False) -> None:
+        """cloud=True: hear with Gemini (English and Japanese), Whisper only when it can't."""
         from .audio.mic import Microphone
         from .audio.stt import WhisperSTT
 
         self.stt = WhisperSTT(stt_model, language=language)
+        if cloud:
+            from .audio.gemini_stt import GeminiSTT
+
+            self.stt = GeminiSTT(fallback=self.stt)
         self.stt.warm_up()  # the first one is slow
         self.mic = Microphone(self._utterance,
                               end_silence_ms=self.settings().end_of_turn_silence_ms, device=device,

@@ -103,6 +103,9 @@ def main() -> None:
                         help="faster-whisper model, e.g. tiny.en (fastest, English only), base.en (more accurate), small, small.en")
     parser.add_argument("--stt-language", default="en",
                         help='language the child speaks: "en" (English only) or "auto" to also hear Japanese')
+    parser.add_argument("--stt", choices=["auto", "gemini", "whisper"], default="auto",
+                        help="speech recognizer: gemini (cloud, English and Japanese; needs GEMINI_API_KEY), "
+                             "whisper (on this computer), auto = gemini when the key is set")
     parser.add_argument("--camera-device", type=int, default=0)
     parser.add_argument("--voice", default="af_heart", help="Kokoro voice, e.g. af_heart, af_bella, bf_emma")
     parser.add_argument("--cloud-voice", default="",
@@ -118,6 +121,11 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
+
+    use_gemini = args.stt == "gemini" or (args.stt == "auto" and bool(os.environ.get("GEMINI_API_KEY")))
+    if args.stt == "gemini" and not os.environ.get("GEMINI_API_KEY"):
+        print("Gemini のキーがないため、パソコンの聞き取り（Whisper）を使います。", flush=True)
+        use_gemini = False
 
     llm = None
     if args.fake:
@@ -188,7 +196,9 @@ def main() -> None:
             robot.singer.prepare_all()  # songs are made in the background (once; kept on disk)
         print(f"声: {getattr(v, 'voice', type(v).__name__)}  高さ {getattr(v, 'pitch', 1.0)}  "
               f"話す速さ {v.rate}  （ふつう = 1.0）", flush=True)
-        print(f"聞き取り: {args.stt_model}  話し終わりの待ち時間 {s.end_of_turn_silence_ms / 1000} 秒  "
+        hearing = (f"Gemini（英語と日本語。つながらないときは {args.stt_model}）" if use_gemini
+                   else args.stt_model)
+        print(f"聞き取り: {hearing}  話し終わりの待ち時間 {s.end_of_turn_silence_ms / 1000} 秒  "
               f"途中で話しかけたら止まる: {'はい' if s.barge_in else 'いいえ'}  "
               f"すぐ答える: {'はい' if s.quick_reply else 'いいえ'}", flush=True)
 
@@ -209,7 +219,7 @@ def main() -> None:
 
     if not args.no_mic:
         robot.enable_microphone(args.stt_model, language=None if args.stt_language == "auto" else args.stt_language,
-                                remote=args.phone)
+                                remote=args.phone, cloud=use_gemini)
     if not args.no_camera:
         try:
             robot.enable_camera(None if args.phone else args.camera_device)

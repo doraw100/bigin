@@ -50,7 +50,12 @@ $voice = "af_heart"
 # 声の高さ。1.0 がそのまま、1.15 で子どもっぽく、1.25 でもっと高く。話す速さは保護者アプリで変えられます
 $pitch = 1.4
 
-# 聞き取りは英語だけ（base.en、このPCで約0.6秒）。もっと速くしたいときは tiny.en（約0.3秒、聞き間違いが増える）
+# 聞き取り（耳）。Gemini のキーがあれば Gemini（クラウド。英語も日本語も聞ける。2026-12-11 に決定）。
+# キーは「set-gemini-key.cmd」で登録。つながらないときはパソコンの Whisper（base、英語と日本語）。
+# キーがないときはパソコンの Whisper で英語だけ（base.en、このPCで約0.6秒）。
+$env:GEMINI_API_KEY = [Environment]::GetEnvironmentVariable("GEMINI_API_KEY", "User")
+$sttArgs = @("--stt-model", "base.en")
+if ($env:GEMINI_API_KEY) { $sttArgs = @("--stt", "gemini", "--stt-model", "base", "--stt-language", "auto") }
 # クラウドの声（ElevenLabs）。声の ID を入れるとクラウドの声で話す（キーは「ElevenLabsのキーを登録」で登録）。
 # 空のままならパソコンの声（Kokoro）。クラウドの声の高さは $cloudPitch（1.0 がそのまま）
 $cloudVoice = ""
@@ -77,5 +82,5 @@ if ($Phone) {
     Write-Host "スマホモードで起動します（パソコンのマイクとスピーカーは使いません）。" -ForegroundColor Green
 }
 
-& $python -m mochi run --stt-model base.en --voice $voice --pitch $pitch @modeArgs @cloudArgs
+& $python -m mochi run @sttArgs --voice $voice --pitch $pitch @modeArgs @cloudArgs
 Read-Host "Mochi が止まりました。Enter キーで閉じます"

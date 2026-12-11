@@ -1,5 +1,6 @@
 # Microphone, speech recognition, speech synthesis
 sounddevice>=0.4
 faster-whisper>=1.0
+google-genai>=3.9  # cloud speech recognition (Gemini Transcribe Live 1, English and Japanese)
 pyttsx3>=2.90
 kokoro-onnx>=0.4
