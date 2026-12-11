@@ -170,6 +170,9 @@ class Robot:
             from .audio.gemini_stt import GeminiSTT
 
             self.stt = GeminiSTT(fallback=self.stt)
+            # Gemini learns the words when it connects: tell them now, or the first sentence
+            # waits for a new connection.
+            self.stt.hotwords = self.family_words()
         self.stt.warm_up()  # the first one is slow
         self.mic = Microphone(self._utterance,
                               end_silence_ms=self.settings().end_of_turn_silence_ms, device=device,
