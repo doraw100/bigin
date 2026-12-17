@@ -43,6 +43,18 @@ class PersonIn(BaseModel):
     notes: str = Field(default="", max_length=500)
 
 
+class LevelIn(BaseModel):
+    vocab: int = Field(ge=1, le=5)
+    speed: int = Field(ge=1, le=5)
+    english_pct: int = Field(ge=0, le=100)
+    auto_adjust: bool = True
+
+
+class LiveOffer(BaseModel):
+    person_id: int
+    sdp: str = Field(min_length=10, max_length=100_000)
+
+
 def _hash(pin: str, salt: str) -> str:
     return hashlib.pbkdf2_hmac("sha256", pin.encode(), salt.encode(), 200_000).hex()
 
@@ -136,10 +148,13 @@ def create_app(robot: Robot) -> FastAPI:
             "month_cost_usd": round(month_cost, 4),
             "month_cost_jpy": round(month_cost * USD_TO_JPY),
             "budget_usd": s.monthly_budget_usd,
+            "live": robot.live.report() if robot.live is not None else None,
+            "unseen_alerts": sum(1 for a in db.alerts(100) if not a["seen"]),
             "talk_today": [
                 {"person_id": p["id"], "name": p["name"],
                  "minutes": round(db.talk_seconds(p["id"], today) / 60, 1),
-                 "limit": s.daily_limit_minutes if p["role"] == "child" else 0}
+                 # with GPT-Live the limit is for the whole family (shown in its own card)
+                 "limit": s.daily_limit_minutes if p["role"] == "child" and robot.live is None else 0}
                 for p in people
             ],
         }
@@ -222,6 +237,53 @@ def create_app(robot: Robot) -> FastAPI:
         person_or_404(person_id)
         db.clear_embeddings(person_id, kind)
         return {"ok": True}
+
+    # -- GPT-Live: each person's way of speaking ------------------------------
+    def level_out(person_id: int) -> dict:
+        from ..live import levels, safety
+
+        person = person_or_404(person_id)
+        row = db.live_level(person_id)
+        level = (levels.Level(row["vocab"], row["speed"], row["english_pct"], bool(row["auto_adjust"]),
+                              row["updated_at"]) if row else levels.default_level(person))
+        ok, why = safety.can_talk(person)
+        return {"vocab": level.vocab, "speed": level.speed, "english_pct": level.english_pct,
+                "auto_adjust": level.auto_adjust, "updated_at": level.updated_at, "saved": bool(row),
+                "describe": level.describe(), "can_talk": ok, "why_not": why,
+                "vocab_names": levels.VOCAB_NAMES, "speed_names": levels.SPEED_NAMES,
+                "talks": db.live_talks(person_id, limit=10)}
+
+    @app.get("/api/people/{person_id}/level", dependencies=[Depends(auth)])
+    def get_level(person_id: int):
+        return level_out(person_id)
+
+    @app.put("/api/people/{person_id}/level", dependencies=[Depends(auth)])
+    def put_level(person_id: int, body: LevelIn):
+        person_or_404(person_id)
+        db.set_live_level(person_id, body.vocab, body.speed, body.english_pct, body.auto_adjust)
+        return level_out(person_id)
+
+    # -- things the parents should look at --------------------------------------
+    @app.get("/api/alerts", dependencies=[Depends(auth)])
+    def alerts():
+        return db.alerts(100)
+
+    @app.post("/api/alerts/{alert_id}/seen", dependencies=[Depends(auth)])
+    def alert_seen(alert_id: int):
+        db.mark_alert_seen(alert_id)
+        return {"ok": True}
+
+    # -- GPT-Live: the phone's WebRTC offer -> OpenAI (the key stays on this PC) ----
+    @app.post("/api/live/session", dependencies=[Depends(auth)])
+    def live_session(body: LiveOffer):
+        from ..live.openai_live import LiveError
+
+        if robot.live is None:
+            raise HTTPException(409, "Mochi が GPT-Live で起動していません")
+        try:
+            return {"sdp": robot.live.make_session(body.person_id, body.sdp)}
+        except LiveError as e:
+            raise HTTPException(409 if "ときではありません" in str(e) else 502, str(e)) from e
 
     @app.delete("/api/memories/{memory_id}", dependencies=[Depends(auth)])
     def delete_memory(memory_id: int):

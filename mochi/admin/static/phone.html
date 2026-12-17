@@ -73,6 +73,7 @@
     <div class="state" id="state">…</div>
     <div class="level"><i id="level"></i></div>
     <p class="msg small" id="note"></p>
+    <p class="msg small hidden" id="ai">Mochi は AI です（OpenAI GPT-Live）。会話は保護者が読めます。</p>
   </section>
   <video id="video" class="hidden" playsinline muted></video>
 
@@ -151,7 +152,7 @@ async function startMic() {
     const pcm = new Int16Array(e.data);
     let sum = 0; for (let i = 0; i < pcm.length; i += 8) sum += Math.abs(pcm[i]);
     $("level").style.width = Math.min(100, sum / (pcm.length / 8) / 60) + "%";
-    if (ws && ws.readyState === 1) {
+    if (ws && ws.readyState === 1 && !live) {  // with GPT-Live the sound goes to OpenAI, not to the PC
       const msg = new Uint8Array(1 + e.data.byteLength); msg[0] = 1; msg.set(new Uint8Array(e.data), 1);
       ws.send(msg);
     }
@@ -189,18 +190,107 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.type === "hello") {
       retry = 0; rate = m.rate || 24000; $("note").textContent = "";
+      live = !!m.live; $("ai").classList.toggle("hidden", !live); setFx(m.voice_fx || 0);
       if (m.camera && !wantCamera) { wantCamera = true; startCamera(); }
-    } else if (m.type === "stop") stopVoice();
+    } else if (m.type === "live_start") startLive(m.person_id);
+    else if (m.type === "live_stop") stopLive();
+    else if (m.type === "live_append") dcSend({ type: "session.instructions.append", event_id: "mochi_" + Date.now(),
+                                                 delegation_id: null, content: m.content });
+    else if (m.type === "voice_fx") setFx(m.strength);
+    else if (m.type === "stop") stopVoice();
     else if (m.type === "look") look();
     else if (m.type === "listening" || m.type === "thinking") setMood(m.type);
   };
   ws.onclose = (e) => {
-    stopVoice();
+    stopVoice(); stopLive();
     if (e.code === 4401) { token = null; safeSet("mochi_phone_token", null); show("login"); return; }
     if (e.code === 4000) { $("state").textContent = "別のスマホにつながりました"; return; }
     $("note").textContent = e.reason || "パソコンの Mochi につながりません。起動しているか確かめてください。つなぎ直しています…";
     setTimeout(connect, Math.min(10000, 1000 * ++retry));
   };
+}
+
+// ---------- GPT-Live: the phone talks to OpenAI directly (WebRTC) ----------
+// The PC says when (live_start / live_stop); the offer goes to the PC, which asks OpenAI with
+// its key and hands back the answer. The session's events go to the PC for the log.
+let live = false, pc = null, dc = null, liveState = "", remoteEl = null, remoteSrc = null, fxNode = null, fxStrength = 0;
+const FORWARD = new Set(["session.started", "session.resumed", "session.paused", "session.usage.updated",
+  "session.input_transcript.delta", "session.output_transcript.delta", "session.closed", "error"]);
+function forward(event) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "live_event", event })); }
+function dcSend(event) { if (dc && dc.readyState === "open") { dc.send(JSON.stringify(event)); return true; } return false; }
+
+function setFx(strength) {   // 0..100 -> up to 8 semitones higher (pitch and formants together)
+  fxStrength = Math.max(0, Math.min(100, +strength || 0));
+  if (fxNode) fxNode.parameters.get("ratio").setValueAtTime(2 ** (fxStrength / 100 * 8 / 12), outCtx.currentTime);
+}
+
+function iceDone(conn, ms) {
+  if (conn.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    conn.addEventListener("icegatheringstatechange", () => {
+      if (conn.iceGatheringState === "complete") { clearTimeout(t); resolve(); }
+    });
+  });
+}
+
+function playRemote(stream) {
+  // Chrome only lets Web Audio hear a WebRTC stream that is also attached to a (silent) element.
+  remoteEl = new Audio(); remoteEl.srcObject = stream; remoteEl.muted = true; remoteEl.play().catch(() => {});
+  remoteSrc = outCtx.createMediaStreamSource(stream);
+  remoteSrc.connect(fxNode || analyser);
+}
+
+async function startLive(personId) {
+  if (pc || !micStream) return;
+  const conn = new RTCPeerConnection();
+  pc = conn; liveState = "connecting";
+  for (const t of micStream.getAudioTracks()) conn.addTrack(t, micStream);
+  dc = conn.createDataChannel("oai-events");
+  dc.onmessage = (e) => {
+    let ev; try { ev = JSON.parse(e.data); } catch { return; }
+    if (ev.type === "session.paused") liveState = "standby";
+    else if (ev.type === "session.resumed" || ev.type === "session.started") liveState = "on";
+    if (FORWARD.has(ev.type)) forward(ev);
+    if (ev.type === "session.closed") teardown();
+  };
+  conn.ontrack = (e) => playRemote(e.streams[0] || new MediaStream([e.track]));
+  conn.onconnectionstatechange = () => {
+    if (pc === conn && conn.connectionState === "failed") {
+      forward({ type: "phone.failed", detail: "WebRTC " + conn.connectionState }); teardown();
+    }
+  };
+  try {
+    await conn.setLocalDescription(await conn.createOffer());
+    await iceDone(conn, 10000);
+    const r = await fetch("/api/live/session", { method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ person_id: personId, sdp: conn.localDescription.sdp }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || "HTTP " + r.status);
+    if (pc !== conn) { conn.close(); return; }       // told to stop meanwhile
+    await conn.setRemoteDescription({ type: "answer", sdp: j.sdp });
+    $("note").textContent = "";
+  } catch (e) {
+    if (pc === conn) teardown();
+    $("note").textContent = "GPT-Live につながりませんでした: " + e.message;
+  }
+}
+
+function stopLive() {
+  if (!pc) return;
+  const conn = pc;
+  if (dcSend({ type: "session.close", event_id: "mochi_close" })) {
+    liveState = "closing";
+    setTimeout(() => { if (pc === conn) teardown(); }, 5000);  // session.closed normally comes first
+  } else teardown();
+}
+
+function teardown() {
+  if (pc) { try { pc.close(); } catch {} }
+  if (remoteSrc) { try { remoteSrc.disconnect(); } catch {} }
+  if (remoteEl) { remoteEl.srcObject = null; }
+  pc = dc = remoteSrc = remoteEl = null; liveState = "";
 }
 
 // ---------- the face ----------
@@ -217,18 +307,19 @@ function look() {  // Mochi looks at what the child shows: big eyes for a moment
   setTimeout(() => document.body.classList.remove("looking"), 1800);
 }
 function animate() {
-  const speaking = playing.size > 0;
   let level = 0;
-  if (speaking && analyser) {
+  if (analyser) {
     const d = new Uint8Array(analyser.fftSize); analyser.getByteTimeDomainData(d);
     let m = 0; for (const v of d) m = Math.max(m, Math.abs(v - 128)); level = m / 128;
   }
+  const speaking = live ? level > 0.03 : playing.size > 0;
   $("mouth").style.height = speaking ? (8 + level * 40) + "%" : "8%";
   document.body.classList.toggle("listening", !speaking && ws && ws.readyState === 1);
   if (speaking && mood) mood = "";
   document.body.classList.toggle("thinking", mood === "thinking");
   document.body.classList.toggle("hearing", mood === "listening");
   $("state").textContent = !ws || ws.readyState !== 1 ? "つないでいます…" : speaking ? ""
+    : live ? ({ connecting: "…", standby: "💤", on: "Talk to me!", closing: "Bye!" }[liveState] || "👀")
     : mood === "thinking" ? "Hmm" + ".".repeat(1 + Math.floor(Date.now() / 350) % 3)
     : mood === "listening" ? "👂" : "Talk to me!";
   requestAnimationFrame(animate);
@@ -246,6 +337,10 @@ $("startBtn").onclick = async () => {
   try {
     outCtx = new AudioContext();
     analyser = outCtx.createAnalyser(); analyser.fftSize = 512; analyser.connect(outCtx.destination);
+    try {  // the child-like voice for GPT-Live (see voice-fx.js)
+      await outCtx.audioWorklet.addModule("/static/voice-fx.js");
+      fxNode = new AudioWorkletNode(outCtx, "voice-fx"); fxNode.connect(analyser); setFx(fxStrength);
+    } catch (e) { fxNode = null; }
     await startMic();
   } catch (e) {
     alert("マイクが使えませんでした（" + e.message + "）\n\n" +

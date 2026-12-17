@@ -47,6 +47,18 @@ class Settings(BaseModel):
     monthly_budget_usd: float = Field(default=33.0, ge=0)  # about 5,000 yen
     save_transcripts: bool = True
 
+    # GPT-Live (one OpenAI model hears, thinks and speaks; used when started with --brain live)
+    live_voice: str = "vesper"
+    # Wait for speech before the model starts (no charge for the first silence). Turn off if
+    # Mochi doesn't greet first: then it starts at once (the first silence is charged).
+    live_wait_for_speech: bool = True
+    live_greet: bool = True  # Mochi speaks first when it sees someone
+    live_idle_timeout_s: int = Field(default=20, ge=5, le=60)  # silent this long -> standby
+    live_leave_minutes: float = Field(default=3.0, ge=0.5, le=30)  # face not seen this long -> hang up
+    live_daily_minutes: int = Field(default=30, ge=0, le=24 * 60)  # whole family per day, 0 = no limit
+    # Raise the pitch and formants of the voice on the phone to sound like a child (0 = as is).
+    child_voice_strength: int = Field(default=50, ge=0, le=100)
+
     # Recognition thresholds (cosine similarity)
     face_match_threshold: float = Field(default=0.40, ge=0.0, le=1.0)
     voice_match_threshold: float = Field(default=0.75, ge=0.0, le=1.0)

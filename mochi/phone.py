@@ -6,6 +6,11 @@ The phone opens https://<this PC>:8443/phone in Chrome. Over one WebSocket:
   PC -> phone   binary: Mochi's voice, 16-bit PCM at the rate given in "hello"
                 text (JSON): {"type": "hello", ...} once, {"type": "stop"} to stop talking at once
 
+With GPT-Live (`live` set, python -m mochi run --phone --brain live) the phone talks to OpenAI
+directly over WebRTC and sends no microphone sound here; only the camera pictures come, and
+  PC -> phone   {"type": "live_start" | "live_stop" | "live_append" | "voice_fx", ...}
+  phone -> PC   {"type": "live_event", "event": {...}} (the session's events, see live.manager)
+
 Everything else (hearing, thinking, making the voice) stays on the PC, so the phone only
 needs a browser. Browsers allow the mic and camera only over https, hence a home-made
 certificate (`ensure_certificate`); nothing goes through outside services.
@@ -39,6 +44,8 @@ class PhoneLink:
     def __init__(self) -> None:
         self.mic = None      # Microphone(remote=True)
         self.camera = None   # Camera(device=None)
+        self.live = None     # live.manager.LiveManager: GPT-Live instead of the turn-by-turn voice
+        self.voice_fx = 0    # how much the phone raises GPT-Live's voice (0-100)
         self._ws = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._end = 0.0      # when (time.monotonic) the phone will have said everything sent
@@ -62,7 +69,8 @@ class PhoneLink:
             except Exception:  # noqa: BLE001 - the old one may be gone already
                 pass
         await ws.send_text(json.dumps({"type": "hello", "rate": sample_rate,
-                                       "camera": self.camera is not None}))
+                                       "camera": self.camera is not None, "live": self.live is not None,
+                                       "voice_fx": self.voice_fx}))
         print("スマホがつながりました。スマホに話しかけてください。", flush=True)
         try:
             while True:
@@ -84,12 +92,18 @@ class PhoneLink:
             if self._ws is ws:
                 self._ws = None
                 self._playing = False
+                if self.live is not None:
+                    self.live.phone_gone()
                 print("スマホとの接続が切れました。スマホでページを開き直すと、またつながります。", flush=True)
 
     def _on_text(self, text: str) -> None:
         try:
             msg = json.loads(text)
         except ValueError:
+            return
+        if msg.get("type") == "live_event" and self.live is not None:
+            if isinstance(msg.get("event"), dict):
+                self.live.on_event(msg["event"])
             return
         if msg.get("type") == "playing":
             if msg.get("on"):
@@ -139,6 +153,13 @@ class PhoneLink:
     def notify(self, what: str) -> None:
         """Tell the phone's page something to show, e.g. "look" (Mochi looks at what it's shown)."""
         self._send(json.dumps({"type": what}))
+
+    def send_json(self, message: dict) -> bool:
+        return self._send(json.dumps(message, ensure_ascii=False))
+
+    def set_voice_fx(self, strength: int) -> None:
+        self.voice_fx = strength
+        self.send_json({"type": "voice_fx", "strength": strength})
 
     def _send(self, payload: bytes | str) -> bool:
         ws, loop = self._ws, self._loop

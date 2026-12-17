@@ -82,5 +82,15 @@ if ($Phone) {
     Write-Host "スマホモードで起動します（パソコンのマイクとスピーカーは使いません）。" -ForegroundColor Green
 }
 
+# GPT-Live（2026-12-17 に決定）：OpenAI のキーがあれば、スマホモードでは GPT-Live が聞いて・考えて・話す。
+# キーは「set-openai-key.cmd」で登録（このパソコンにだけ置き、スマホには送らない）。
+$env:OPENAI_API_KEY = [Environment]::GetEnvironmentVariable("OPENAI_API_KEY", "User")
+if ($Phone -and $env:OPENAI_API_KEY) {
+    $modeArgs += @("--brain", "live")
+    Write-Host "会話は GPT-Live です（13 歳以上の登録した人とだけ話します）。" -ForegroundColor Green
+} elseif ($Phone) {
+    Write-Host "OpenAI のキーがないため、これまでの会話（聞き取り→Claude→声）で動きます。" -ForegroundColor Yellow
+}
+
 & $python -m mochi run @sttArgs --voice $voice --pitch $pitch @modeArgs @cloudArgs
 Read-Host "Mochi が止まりました。Enter キーで閉じます"

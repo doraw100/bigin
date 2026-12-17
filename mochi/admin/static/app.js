@@ -81,6 +81,10 @@ async function showHome() {
     const pct = s.budget_usd ? Math.min(100, (s.month_cost_usd / s.budget_usd) * 100) : 0;
     const people = Object.fromEntries(s.talk_today.map(p => [p.person_id, p.name]));
     view.innerHTML = `
+      ${s.unseen_alerts ? `<div class="card stack" id="alerts-card" style="cursor:pointer;border:2px solid #c0492f">
+        <div class="row"><div class="grow"><h3>⚠️ 確かめてほしい会話があります</h3></div><span class="badge">${s.unseen_alerts} 件</span></div>
+        <div class="muted">押すと内容を見られます</div></div>` : ""}
+      ${s.live ? liveCard(s.live, people) : ""}
       <div class="card stack">
         <div class="row"><div class="grow"><h3>いまの様子</h3></div>
           <span class="badge ${s.in_conversation ? "good" : ""}">${s.in_conversation ? "おしゃべり中" : s.quiet_hours ? "おやすみ時間" : "待機中"}</span></div>
@@ -91,7 +95,7 @@ async function showHome() {
         <div class="muted">マイク ${s.mic ? "✅" : "—"}　カメラ ${s.camera ? "✅" : "—"}</div>
         ${s.in_conversation ? `<button class="sub" id="end">会話を終わらせる</button>` : ""}
       </div>
-      ${latencyCard(s.latency)}
+      ${s.live ? "" : latencyCard(s.latency)}
       <div class="card stack">
         <h3>今月の AI 利用料</h3>
         <div class="row"><span class="big">約 ${s.month_cost_jpy.toLocaleString()} 円</span>
@@ -107,11 +111,27 @@ async function showHome() {
             ${p.limit ? `<div class="meter ${p.minutes >= p.limit ? "over" : ""}"><i style="width:${Math.min(100, (p.minutes / p.limit) * 100)}%"></i></div>` : ""}
           </div>`).join("") : `<p class="muted">まだ家族が登録されていません。「家族」タブから登録しましょう。</p>`}
       </div>`;
+    const ac = $("#alerts-card"); if (ac) ac.onclick = () => go("logs");
     const end = $("#end");
     if (end) end.onclick = () => post("/api/robot/end-conversation").then(() => toast("会話を終わらせました"));
   };
   await render();
   pollTimer = setInterval(() => render().catch(() => {}), 4000);
+}
+
+const LIVE_STATE = { idle: "待機中（登録した人が見えたら話しかけます）", starting: "つないでいます…", live: "おしゃべり中", closing: "終わっています…" };
+function liveCard(l, people) {
+  const pct = l.limit_minutes ? Math.min(100, (l.minutes_today / l.limit_minutes) * 100) : 0;
+  return `
+    <div class="card stack">
+      <div class="row"><div class="grow"><h3>GPT-Live</h3></div>
+        <span class="badge ${l.state === "live" ? "good" : ""}">${l.state === "live" && l.standby ? "黙っているので待機中" : LIVE_STATE[l.state] || l.state}</span></div>
+      ${l.person ? `<div class="muted">話している人：${esc(l.person)}</div>` : ""}
+      <div class="row"><span class="grow">今日の会話</span><span class="muted">${l.minutes_today} 分${l.limit_minutes ? ` / ${l.limit_minutes} 分` : ""}</span></div>
+      ${l.limit_minutes ? `<div class="meter ${pct >= 100 ? "over" : ""}"><i style="width:${pct}%"></i></div>` : ""}
+      ${l.blocked.map(b => `<div class="muted">${esc(people[b.person_id] || "")}：${esc(b.why)}</div>`).join("")}
+      ${l.error ? `<div class="muted">⚠️ ${esc(l.error)}</div>` : ""}
+    </div>`;
 }
 
 // How long the child waits for an answer, and where the time goes.
@@ -164,6 +184,7 @@ function personForm(p = { name: "", role: "child", age: "", english_level: "begi
       <label>名前（ロボットが呼ぶ名前。ローマ字かカタカナ）</label><input id="f-name" value="${esc(p.name)}" maxlength="40">
       <label>立場</label><select id="f-role">${Object.entries(ROLE).map(([k, v]) => `<option value="${k}" ${p.role === k ? "selected" : ""}>${v}</option>`).join("")}</select>
       <label>年齢</label><input id="f-age" type="number" inputmode="numeric" min="0" max="120" value="${p.age ?? ""}">
+      <div class="muted">GPT-Live では、年齢が入っていて 13 歳以上の人とだけ話します。18 歳未満の人には、年齢に合った話題に限り、気になる言葉があればお知らせします。</div>
       <div id="lvl"><label>英語のレベル</label><select id="f-level">${Object.entries(LEVEL).map(([k, v]) => `<option value="${k}" ${p.english_level === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
       <label>好きなもの（カンマ区切り。例：dinosaurs, soccer）</label><input id="f-int" value="${esc((p.interests || []).join(", "))}">
       <label>ロボットへのメモ（例：「恐竜の話が好き。早口は苦手」）</label><textarea id="f-notes" maxlength="500">${esc(p.notes)}</textarea>
@@ -215,6 +236,8 @@ async function showPerson(id) {
       </div>
     </div>
 
+    <div class="card stack" id="level-card"><h3>GPT-Live での話し方</h3><p class="muted">読み込み中…</p></div>
+
     <div class="card">
       <h3>ロボットが覚えていること</h3>
       ${p.memories.map(m => `<div class="list-item"><div class="grow">${esc(m.text)}<div class="muted">${m.created_at.slice(0, 10)}</div></div><button class="sub" data-mem="${m.id}">削除</button></div>`).join("")
@@ -224,6 +247,7 @@ async function showPerson(id) {
 
   $("#back").onclick = () => go("family");
   $("#edit").onclick = () => personForm(p);
+  showLevel(id).catch(e => ($("#level-card").innerHTML = `<p class="muted">${esc(e.message)}</p>`));
   $("#photo").onclick = () => $("#file").click();
   $("#file").onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -242,6 +266,33 @@ async function showPerson(id) {
   };
 }
 
+async function showLevel(id) {
+  const l = await api(`/api/people/${id}/level`);
+  const opts = (names, v) => Object.entries(names).map(([k, t]) => `<option value="${k}" ${+k === v ? "selected" : ""}>${k}：${esc(t)}</option>`).join("");
+  $("#level-card").innerHTML = `
+    <h3>GPT-Live での話し方</h3>
+    ${l.can_talk ? "" : `<p class="muted">⚠️ ${esc(l.why_not)}</p>`}
+    <p class="muted">いま：${esc(l.describe)}${l.saved ? "" : "（年齢と英語のレベルから決めた最初の値）"}</p>
+    <label>ことばの難しさ</label><select id="lv-vocab">${opts(l.vocab_names, l.vocab)}</select>
+    <label>話す速さ</label><select id="lv-speed">${opts(l.speed_names, l.speed)}</select>
+    <label>Mochi が話す英語の割合：<b id="lv-pct-v">${l.english_pct}</b>%（残りはやさしい日本語）</label>
+    <input type="range" id="lv-pct" min="0" max="100" step="5" value="${l.english_pct}">
+    <label class="switch"><span>会話の様子を見て、少しずつ自動で変える（3 回分の様子が同じ向きのときだけ、1 段ずつ）</span>
+      <input type="checkbox" id="lv-auto" ${l.auto_adjust ? "checked" : ""}></label>
+    <div class="btns"><button id="lv-save">話し方を保存</button></div>
+    ${l.talks.length ? `<h3>最近の会話</h3>${l.talks.slice().reverse().map(t => `
+      <div class="list-item"><div class="grow">${t.started_at.slice(5, 16).replace("T", " ")}・${(t.seconds / 60).toFixed(1)} 分・${t.turns} 回話した
+        <div class="muted">英語 ${t.english_words} 語・日本語 ${t.japanese_chars} 字${t.level_change ? `<br>➜ ${esc(t.level_change)}` : ""}</div></div></div>`).join("")}` : ""}`;
+  $("#lv-pct").oninput = e => ($("#lv-pct-v").textContent = e.target.value);
+  $("#lv-save").onclick = async () => {
+    try {
+      await put(`/api/people/${id}/level`, { vocab: +$("#lv-vocab").value, speed: +$("#lv-speed").value,
+        english_pct: +$("#lv-pct").value, auto_adjust: $("#lv-auto").checked });
+      toast("保存しました"); showLevel(id);
+    } catch (e) { toast(e.message); }
+  };
+}
+
 async function run(path, waiting, done, id) {
   toast(waiting);
   try { await post(path); toast(done); showPerson(id); } catch (e) { toast(e.message); }
@@ -249,9 +300,15 @@ async function run(path, waiting, done, id) {
 
 // ---------- logs ----------
 async function showLogs() {
-  const [sessions, usage] = await Promise.all([api("/api/sessions"), api("/api/usage?days=14")]);
+  const [sessions, usage, alerts] = await Promise.all([api("/api/sessions"), api("/api/usage?days=14"), api("/api/alerts")]);
   const max = Math.max(0.0001, ...usage.days.map(d => d.cost_usd));
   view.innerHTML = `
+    ${alerts.length ? `<h2>確かめてほしい会話</h2>
+    <div class="card">${alerts.map(a => `
+      <div class="list-item"><div class="grow"><b>${a.ts.slice(5, 16).replace("T", " ")}</b> ${esc(a.person_name || "")} ${a.seen ? "" : `<span class="badge">新しい</span>`}
+        <div class="muted">${esc(a.text)}</div></div>
+        <div class="btns">${a.session_id ? `<button class="sub" data-open="${a.session_id}">会話を見る</button>` : ""}
+        ${a.seen ? "" : `<button class="sub" data-seen="${a.id}">確認した</button>`}</div></div>`).join("")}</div>` : ""}
     <h2>会話の記録</h2>
     <div class="card">
       ${sessions.map(s => `
@@ -267,7 +324,9 @@ async function showLogs() {
           <div class="meter grow"><i style="width:${(d.cost_usd / max) * 100}%"></i></div>
           <span style="width:64px;text-align:right">${d.cost_jpy} 円</span></div>`).join("") || `<p class="muted">まだ利用はありません。</p>`}
     </div>`;
-  view.querySelectorAll(".list-item").forEach(el => (el.onclick = () => go("session", +el.dataset.id)));
+  view.querySelectorAll(".list-item[data-id]").forEach(el => (el.onclick = () => go("session", +el.dataset.id)));
+  view.querySelectorAll("[data-open]").forEach(b => (b.onclick = () => go("session", +b.dataset.open)));
+  view.querySelectorAll("[data-seen]").forEach(b => (b.onclick = () => post(`/api/alerts/${b.dataset.seen}/seen`).then(() => showLogs())));
 }
 
 async function showSession(id) {
@@ -301,6 +360,18 @@ async function showSettings() {
       <label>考える深さ</label>
       <select data-k="effort">${[["low", "少なめ（返事が速い）"], ["medium", "ふつう"], ["high", "多め"]].map(([v, t]) => `<option value="${v}" ${s.effort === v ? "selected" : ""}>${t}</option>`).join("")}</select>
       ${sw("quick_reply", "考え込まずにすぐ答える（Sonnet 5.5・Haiku 5.5 のとき。返事が速くなる）")}
+    </div>
+    <h2>GPT-Live（OpenAI の会話 AI）</h2>
+    <div class="card">
+      <label>声</label>
+      <select data-k="live_voice">${["vesper", "ripple", "willow", "brise", "nira", "harema"].map(v => `<option value="${v}" ${s.live_voice === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <label>子どもっぽい声にする強さ：<b id="fx-v">${s.child_voice_strength}</b>（0 でそのまま。スマホで声の高さと響きを上げます）</label>
+      <input type="range" min="0" max="100" step="5" data-k="child_voice_strength" value="${s.child_voice_strength}" oninput="document.getElementById('fx-v').textContent=this.value">
+      ${num("live_daily_minutes", "1 日の会話の上限（家族全員で・分・0 で無制限）")}
+      ${num("live_idle_timeout_s", "黙ってから待機にするまで（秒・5〜60）", 1, "待機中は 1 分 約 3 円、話している間は 1 分 約 7.5 円です")}
+      ${num("live_leave_minutes", "顔が見えなくなってから会話を切るまで（分）", 0.5)}
+      ${sw("live_greet", "登録した人が見えたら Mochi から話しかける")}
+      ${sw("live_wait_for_speech", "話し声が聞こえるまで AI を動かさない（料金を抑える。Mochi から話しかけないときはオフに）")}
     </div>
     <h2>ロボットから話しかける</h2>
     <div class="card">

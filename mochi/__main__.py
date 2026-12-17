@@ -106,6 +106,10 @@ def main() -> None:
     parser.add_argument("--stt", choices=["auto", "gemini", "whisper"], default="auto",
                         help="speech recognizer: gemini (cloud, English and Japanese; needs GEMINI_API_KEY), "
                              "whisper (on this computer), auto = gemini when the key is set")
+    parser.add_argument("--brain", choices=["auto", "live", "turns"], default="auto",
+                        help="live = OpenAI GPT-Live hears, thinks and speaks (phone mode only; needs "
+                             "OPENAI_API_KEY); turns = hear -> Claude -> voice, one turn at a time; "
+                             "auto = live when the key is set and --phone is used")
     parser.add_argument("--camera-device", type=int, default=0)
     parser.add_argument("--voice", default="af_heart", help="Kokoro voice, e.g. af_heart, af_bella, bf_emma")
     parser.add_argument("--cloud-voice", default="",
@@ -127,14 +131,37 @@ def main() -> None:
         print("Gemini のキーがないため、パソコンの聞き取り（Whisper）を使います。", flush=True)
         use_gemini = False
 
+    live_key = bool(os.environ.get("OPENAI_API_KEY"))
+    use_live = args.brain == "live" or (args.brain == "auto" and args.phone and live_key)
+    if use_live and not args.phone:
+        raise SystemExit("GPT-Live は今はスマホモード（--phone）だけで使えます")
+    if use_live and not live_key:
+        raise SystemExit("OpenAI の API キーがありません。set-openai-key.cmd で登録してください")
+    if use_live and args.mode != "run":
+        raise SystemExit("GPT-Live は run モードで使います")
+
     llm = None
-    if args.fake:
+    if args.fake or use_live:  # with GPT-Live, Claude is not used (no Claude key needed)
         from .llm import FakeChat
 
         llm = FakeChat()
 
     robot = Robot(args.data, llm=llm, model_dir=args.models)
-    if args.mode == "run" and not args.no_mic:
+    if use_live:
+        from .live.manager import LiveManager
+        from .live.openai_live import MODEL
+        from .phone import PhoneLink
+
+        robot.phone = PhoneLink()
+        robot.live = LiveManager(robot.db, robot.settings, robot.phone, robot.status)
+        robot.phone.live = robot.live
+        robot.phone.voice_fx = robot.settings().child_voice_strength
+        s = robot.settings()
+        print(f"会話: OpenAI {MODEL}（聞く・考える・話すを 1 つの AI で。13 歳以上の登録した人だけ）", flush=True)
+        print(f"声: {s.live_voice}  子どもっぽさ {s.child_voice_strength}/100  "
+              f"1 日の上限 {s.live_daily_minutes or 'なし'} 分  黙って {s.live_idle_timeout_s} 秒で待機  "
+              f"{s.live_leave_minutes:g} 分見えなければ切る", flush=True)
+    if args.mode == "run" and not args.no_mic and not use_live:
         from .audio.tts import default_voice
 
         s = robot.settings()
@@ -217,7 +244,7 @@ def main() -> None:
         chat(robot)
         return
 
-    if not args.no_mic:
+    if not args.no_mic and not use_live:
         robot.enable_microphone(args.stt_model, language=None if args.stt_language == "auto" else args.stt_language,
                                 remote=args.phone, cloud=use_gemini)
     if not args.no_camera:

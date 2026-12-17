@@ -107,6 +107,7 @@ class Robot:
                                on_start=self._speaking_started, on_done=self._speaking_done)
         self.mic = self.stt = self.voice_id = self.faces = self.camera = None
         self.phone = None  # PhoneLink when a phone is the robot's ears, mouth and eyes
+        self.live = None   # live.manager.LiveManager: GPT-Live does the talking (--brain live)
         self.singer = None  # audio.singing.Singer: nursery rhymes in the robot's voice
         self._hear_lock = threading.Lock()
         self._early_job: dict | None = None
@@ -143,6 +144,10 @@ class Robot:
 
     def apply_settings(self) -> None:
         """Called after parents change settings in the app."""
+        if self.live is not None and self.phone is not None:
+            strength = self.settings().child_voice_strength
+            if strength != self.phone.voice_fx:
+                self.phone.set_voice_fx(strength)  # the phone changes the voice at once
         if isinstance(self.llm, ClaudeChat):
             s = self.settings()
             self.llm.model, self.llm.effort = s.model, s.effort
@@ -260,18 +265,26 @@ class Robot:
             timer.t_text = timer.t_heard
             self._respond(lambda out: self.conversation.hear(event[1], event[2], out), event[2],
                           heard=event[1], timer=timer)
+        elif kind == "seen" and self.live is not None:
+            self.status.visible_people = list(event[1])
+            self.live.seen(list(event[1]))
         elif kind == "seen":
             self.status.visible_people = list(event[1])
             for pid in event[1]:
                 trigger = self.proactive.person_seen(pid, self.conversation.active)
                 if trigger:
                     self._fire(trigger)
+        elif kind == "end" and self.live is not None:
+            self.live.stop("parent")
         elif kind == "end":
             self.conversation.end_session()
         elif kind == "call":
             event[1]()
 
     def _tick(self) -> None:
+        if self.live is not None:
+            self.live.tick()
+            return
         c = self.conversation
         trigger = self.proactive.tick(c.active, c.seconds_since_robot_question(), c.nudged,
                                       self.status.current_person)
