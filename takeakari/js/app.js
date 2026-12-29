@@ -110,7 +110,13 @@ let queued = 0, shown = null;
 const paint = () => { queued ||= requestAnimationFrame(() => { queued = 0; if (!S.works.length) return; paintLive(); paintStage(); paintStrip(); paintNote(); paintWork(); }); };
 
 // 写真や文字から作っている間は、スマホの「つくる」画面にも 3 案の小さな絵を出す
-function paintLive() { const live = S.tab !== 'word' && S.live === S.works; document.body.toggleAttribute('data-live', live); $('look').hidden = !live; }
+/** 穴の数のバーの横に、いま実際にあいている数と上限を並べて出す。n がなければ上限だけ */
+function countOut(id, cap, n) {
+  $(`${id}out`).replaceChildren(...(n ? [el('b', {}, `いま${n}穴`), `／上限${cap}穴`] : [`上限${cap}穴`]));
+  $(id).setAttribute('aria-valuetext', n ? `上限${cap}穴、いま${n}穴` : `上限${cap}穴`);
+}
+const paintMany = () => countOut('many', wanted().cap, S.tab !== 'word' && S.live === S.works ? now().holes.length : 0); // 写真や文字からの図案は、つくる画面でもすぐに並ぶ
+function paintLive() { paintMany(); const live = S.tab !== 'word' && S.live === S.works; document.body.toggleAttribute('data-live', live); $('look').hidden = !live; }
 const DARK = { title: '', holes: [], undo: [], redo: [] }; // 作品棚を開くまでの、まだ灯っていない竹
 function paintStage() {
   const home = document.body.dataset.page === 'home', w = home ? S.show || DARK : now(), light = home || S.view === 'light', o = scene.o, dia = home && S.show ? S.show.dia : S.dia, glow = home && S.show ? S.show.light : S.light;
@@ -222,7 +228,7 @@ function paintWork() {
   $('wide').textContent = !n ? '' : b.w > round - 6 ? `直径${S.dia}mmの竹は、ひと回りが${round}mmです。この図案では左右の端が重なるので、小さくするか太い竹をお使いください。` : b.w > front ? `直径${S.dia}mmの竹で、正面から一度に見えるのは約${front}mmです。図案の左右は横へ回り込みます。` : `直径${S.dia}mmの竹なら、図案の全体が正面から見えます。`;
   $('fit').hidden = !n || b.w <= front + 1;
   for (const r of document.getElementsByName('bore')) r.checked = +r.value === w.bore;
-  $('many2').value = cap; $('many2out').textContent = `${cap}穴まで`; $('many2').setAttribute('aria-valuetext', `${cap}穴まで`);
+  $('many2').value = cap; countOut('many2', cap, n);
   for (const r of document.getElementsByName('light')) r.checked = r.value === S.light;
   $('go').textContent = S.making ? '止める' : S.tab === 'photo' ? 'Claudeに描き起こしてもらう' : $('motif').value.trim() ? '図案を3つ考えてもらう' : 'おまかせで3つ考えてもらう';
   $('go').classList.toggle('main', !S.making);
@@ -504,7 +510,7 @@ for (const r of document.getElementsByName('bore')) r.addEventListener('change',
   $('many2').addEventListener('input', (e) => {
     const w = now(); if (w.ctl) return;
     if (!sliding) { remember(w); sliding = true; }
-    w.cap = +e.target.value; w.whole = true; $('many2out').textContent = `${w.cap}穴まで`;
+    w.cap = +e.target.value; w.whole = true; countOut('many2', w.cap, w.holes.length);
     timer ||= setTimeout(() => { timer = 0; build(w); paint(); }, 40);
   });
   $('many2').addEventListener('change', () => { sliding = false; });
@@ -517,7 +523,7 @@ const faces = (id) => { for (const s of SIZES) drawFlat($(`${id}-${s.id}`), { ho
 const paintCompare = () => faces('big');
 function paintGuide() {
   const { cap } = wanted();
-  $('manyout').textContent = `${cap}穴まで`; $('many').setAttribute('aria-valuetext', `${cap}穴まで`); $('guidetext').textContent = guideText(cap, wanted().hole);
+  paintMany(); $('guidetext').textContent = guideText(cap, wanted().hole);
   faces('guide'); paintIdeas();
 }
 const reshape = () => { clearTimeout(reshape.timer); reshape.timer = setTimeout(() => { if (S.tab === 'photo' && photo.file) retrace(); if (S.tab === 'text') letters(); }, 120); };

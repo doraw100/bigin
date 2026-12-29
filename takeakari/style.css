@@ -77,6 +77,7 @@ claude-header nav button:focus-visible{outline-offset:-3px}
 .desk section>*,.field{max-width:620px}
 .lead{color:var(--soft);text-wrap:pretty}
 label,.cap{font-weight:700}
+label output b{color:var(--waka);font-size:18px}
 label output{float:right;font-weight:500;color:var(--soft);font-variant-numeric:tabular-nums}
 .hint{font-size:14px;line-height:1.6;color:var(--soft)}
 .hint:empty{display:none}
