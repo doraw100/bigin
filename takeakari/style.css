@@ -3,7 +3,7 @@
   --take:#1b2b1c; --take2:#26392a; --line:#50694a; --ink:#eff4e2; --soft:#b9c8a6; --waka:#c9e285; --dark:#14200f;
   --night:#070e0e; --mat:#14463b; --paper:#fdfdf9; --alert:#ffd9a8;
   --head:"Kaisei Decol","Hiragino Mincho ProN","Yu Mincho",serif;
-  --bar:36px;
+  --bar:56px;
 }
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
@@ -17,10 +17,10 @@ p{margin:0}
 
 claude-header{--claude-color:var(--ink);--claude-background:var(--night);--claude-radius:6px;position:sticky;top:0;z-index:5;display:flex;align-items:center;height:var(--bar);padding-inline:max(8px,env(safe-area-inset-left,0px)) 8px;background:var(--night);color:var(--ink);font-size:14px}
 claude-header nav{display:flex;flex:1;align-self:stretch}
-claude-header button{min-height:0;min-width:72px;padding:0 12px;border:0;border-bottom:3px solid #0000;border-radius:0;background:none;color:var(--soft);font-size:14px}
-claude-header button:hover{color:var(--ink)}
+claude-header nav button{flex:1 1 auto;max-width:136px;min-height:44px;min-width:0;padding:0 7px;border:0;border-bottom:4px solid #0000;border-radius:0;background:none;color:var(--soft);font-size:17px;font-weight:700;white-space:nowrap}
+claude-header nav button:hover{color:var(--ink)}
 claude-header [aria-current]{border-color:var(--waka);color:var(--ink)}
-claude-header button:focus-visible{outline-offset:-3px}
+claude-header nav button:focus-visible{outline-offset:-3px}
 
 /* 舞台 */
 .stage{display:grid;grid-template-rows:minmax(0,1fr) auto;height:min(72svh,680px);background:var(--night)}
@@ -222,7 +222,8 @@ body:not([data-page=home]) .hero,[data-page=home] :is(.desk,.under,.switch,.tool
 @media(max-width:679.98px){[data-page=home] .lamp{bottom:150px}.hero .row>*{flex:1 1 140px}.hero .main{flex-basis:100%}}
 @media(min-width:680px){.hero{padding:0 48px 40px;background:none;right:auto;width:min(420px,36vw)}.hero .row{flex-direction:column;align-items:flex-start}.hero .row>*{flex:none;min-width:230px}}
 #toast{position:fixed;z-index:9;left:50%;bottom:24px;translate:-50% 0;max-width:calc(100vw - 32px);padding:10px 18px;border-radius:24px;background:var(--ink);color:var(--dark);font-weight:700;font-size:15px;line-height:1.4;pointer-events:none}
-claude-header .busy::after{content:"";display:inline-block;width:8px;height:8px;margin-left:6px;border-radius:50%;background:#ffc46b;vertical-align:2px}
+claude-header .busy{position:relative}
+claude-header .busy::after{content:"";position:absolute;top:9px;right:6px;width:8px;height:8px;border-radius:50%;background:#ffc46b;vertical-align:2px}
 @media(min-width:1100px){
   .desk>section{padding-inline:36px}
   .under{height:164px}

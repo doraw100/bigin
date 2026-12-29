@@ -501,7 +501,7 @@ $('byhand').addEventListener('click', () => { see('sheet'); toStage(); });
 $('front').addEventListener('click', faceFront);
 $('undo').addEventListener('click', () => { const w = now(); if (!w.ctl && undo(w)) { sheet.sel = null; paint(); } });
 $('redo').addEventListener('click', () => { const w = now(); if (!w.ctl && redo(w)) { sheet.sel = null; paint(); } });
-$('zoom').addEventListener('click', () => { sheet.setZoom(sheet.zoom > 1 ? 1 : 2.4); paint(); });
+$('zoom').addEventListener('click', () => { sheet.setZoom(sheet.zoom > 1 ? 1 : 2.7); paint(); });
 addEventListener('keydown', (e) => { // Ctrl+Z / Ctrl+Shift+Z(文字を書いているときは、入力欄にまかせる)
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || /^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range') return;
   e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').hidden = false; $(e.shiftKey ? 'redo' : 'undo').click();
