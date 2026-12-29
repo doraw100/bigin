@@ -1,0 +1,10 @@
+{
+  "name": "takeakari",
+  "private": true,
+  "type": "module",
+  "description": "竹あかり型紙工房(ブラウザだけで動く Web アプリ)",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "start": "python3 -m http.server 8791"
+  }
+}
