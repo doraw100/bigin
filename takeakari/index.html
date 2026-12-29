@@ -80,8 +80,13 @@
       </div>
 
       <div class="field number">
-        <p class="cap" id="numcap">穴の数（難易度）</p>
-        <div class="seg levels" id="levels" role="radiogroup" aria-labelledby="numcap"></div>
+        <label for="many">穴の数 <output id="manyout" for="many"></output></label>
+        <input type="range" id="many">
+        <p class="ends2" aria-hidden="true"><span>40・かんたん</span><span>200・むずかしい</span></p>
+        <p class="hint" id="guidetext"></p>
+        <p class="cap">穴の大きさによる見え方のちがい</p>
+        <div class="guide" id="guide"></div>
+        <p class="hint">同じ絵を、選んだ穴の数までで並べた見本です。できあがった図案の穴の大きさは、「直す」で変えられます。</p>
       </div>
 
       <div id="call">
@@ -115,16 +120,13 @@
       <fieldset id="knobs">
         <legend class="hide">形と大きさ</legend>
         <div class="field"><label for="size">図案の大きさ <output id="sizeout" for="size"></output></label><input type="range" id="size" min="40" max="100" step="1" value="100"></div>
+        <div class="field"><label for="many2">穴の数 <output id="many2out" for="many2"></output></label><input type="range" id="many2"></div>
         <div class="field"><label for="dia">竹の直径 <output id="diaout" for="dia"></output></label><input type="range" id="dia" min="60" max="150" step="5" value="100"></div>
         <p class="hint" id="wide"></p>
         <div class="row"><button type="button" id="fit">正面から見える幅に収める</button></div>
         <p class="cap" id="borecap">穴の大きさ</p>
         <div class="seg" role="radiogroup" aria-labelledby="borecap">
           <label><input type="radio" name="bore" value="0.75">小さめ</label><label><input type="radio" name="bore" value="1" checked>もとのまま</label><label><input type="radio" name="bore" value="1.3">大きめ</label>
-        </div>
-        <div class="field number">
-          <p class="cap" id="levelcap">この図案の穴の数（難易度）</p>
-          <div class="seg levels" id="levels2" role="radiogroup" aria-labelledby="levelcap"></div>
         </div>
         <p class="cap" id="lightcap">光の色</p>
         <div class="seg" id="lights" role="radiogroup" aria-labelledby="lightcap"></div>

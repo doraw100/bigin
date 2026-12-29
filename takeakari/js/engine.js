@@ -11,14 +11,12 @@
 
 export const DRILLS = [2, 4, 6, 8, 10, 12, 14, 15];
 
-// 選べる穴の数。このほかに「上限指定」で、CAP_MIN〜CAP_MAX の好きな数にできる
-export const LEVELS = [{ cap: 40, label: 'かんたん' }, { cap: 70, label: 'ふつう' }, { cap: 100, label: 'むずかしい' }];
-export const CAP_MIN = 10, CAP_MAX = 300;
-const OLD = { easy: 60, normal: 120, hard: 180 }; // 前の版で保存した作品は、そのときの上限のまま開く
-export const fitCap = (v) => Math.min(CAP_MAX, Math.max(CAP_MIN, Math.round(v)));
-export const levelOf = (cap) => LEVELS.find((l) => l.cap === cap);
+// 穴の数の上限は、バーで CAP_MIN〜CAP_MAX から選ぶ
+export const CAP_MIN = 40, CAP_MAX = 200, CAP_STEP = 5, CAP_FIRST = 70;
+export const CAP_KEEP = 300; // 前の版で保存した作品は、バーの範囲の外でも、そのときの上限のまま開く
+const OLD = { easy: 60, normal: 120, hard: 180 };
 /** 作品や保存データから、穴の数の上限を読む */
-export const readCap = (o) => (Number.isFinite(o?.cap) ? fitCap(o.cap) : Object.hasOwn(OLD, o?.level) ? OLD[o.level] : 70);
+export const readCap = (o) => (Number.isFinite(o?.cap) ? Math.min(CAP_KEEP, Math.max(10, Math.round(o.cap))) : Object.hasOwn(OLD, o?.level) ? OLD[o.level] : CAP_FIRST);
 
 export const MIN_GAP = 3;
 export const EDGE = 2; // 型紙のふちと穴のふちの最小距離

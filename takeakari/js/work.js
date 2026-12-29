@@ -4,16 +4,16 @@
 // 大きさや難易度を変えて並べ直しても、直したところが残るようにする。
 // 配列は書きかえずに新しく作り直す。こうしておくと、元に戻すための控えが軽くてすむ。
 
-import { CAP_MAX, readCap, levelOf, layout, scaleParts, check } from './engine.js';
+import { CAP_KEEP, readCap, layout, scaleParts, check } from './engine.js';
 
 export const W = 200, H = 260; // 型紙の大きさ(mm)。A4 に、説明を添えて収まる
 const MARGIN = 4;
 const r1 = (v) => Math.round(v * 10) / 10, mid = (a, b) => (a + b) / 2, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-// cap = 穴の数の上限、own = 「上限指定」で選んだか
+// cap = 穴の数の上限
 export const makeWork = ({ level, ...o }) => ({
   title: '', idea: '', motif: '', dir: '', label: '', size: 100, bore: 1, center: false,
-  parts: [], fixed: [], erase: [], holes: [], dropped: 0, state: 'ready', note: '', undo: [], redo: [], own: !levelOf(readCap({ level, ...o })), ...o, cap: readCap({ level, ...o }),
+  parts: [], fixed: [], erase: [], holes: [], dropped: 0, state: 'ready', note: '', undo: [], redo: [], ...o, cap: readCap({ level, ...o }),
 });
 
 /** 穴の並びの枠。{x0,y0,x1,y1,w,h} */
@@ -24,7 +24,7 @@ export function boxOf(holes) {
 }
 // 100% のときの枠。部品が変わるまで使い回す
 export function fullBox(w) {
-  if (w.boxFor !== w.parts) { w.box = boxOf(layout(w.parts, { W, H, cap: CAP_MAX }).holes); w.boxFor = w.parts; }
+  if (w.boxFor !== w.parts) { w.box = boxOf(layout(w.parts, { W, H, cap: CAP_KEEP }).holes); w.boxFor = w.parts; }
   return w.box;
 }
 /** いまの大きさでの置き方。scaleParts に渡す形 */
@@ -77,7 +77,7 @@ export const addHole = (w, x, y, d) => { const h = { x: r1(x), y: r1(y), d, part
 
 /* ---------- 元に戻す ---------- */
 
-const KEYS = ['title', 'idea', 'cap', 'own', 'size', 'bore', 'center', 'parts', 'fixed', 'erase', 'holes', 'dropped'];
+const KEYS = ['title', 'idea', 'cap', 'size', 'bore', 'center', 'parts', 'fixed', 'erase', 'holes', 'dropped'];
 const shot = (w) => Object.fromEntries(KEYS.map((k) => [k, w[k]]));
 /** 変える前に呼ぶ */
 export function remember(w) { w.undo = [...w.undo, shot(w)].slice(-80); w.redo = []; }

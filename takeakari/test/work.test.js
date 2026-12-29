@@ -58,8 +58,8 @@ test('手で直した穴は、大きさや難易度を変えても残る', () =>
 test('前の版で保存した作品は、穴を減らさずに開く', () => {
   const at = Array.from({ length: 150 }, (_, i) => [15 + (i % 15) * 12, 20 + Math.floor(i / 15) * 12, 4]), big = build(makeWork({ cap: 180, parts: [{ k: 'hole', at }] }));
   const { cap, ...o } = pack({ ...big, dia: 100, light: 'candle' }), r = revive(unpack({ ...o, v: 1, level: 'hard' }));
-  assert.equal(r.holes.length, 150); assert.deepEqual([r.cap, r.own], [180, true]);
-  remember(r); Object.assign(r, { cap: 70, own: false }); build(r); good(r); assert.ok(undo(r)); assert.deepEqual([r.cap, r.own, r.holes.length], [180, true, 150]);
+  assert.equal(r.holes.length, 150); assert.deepEqual(r.cap, 180);
+  remember(r); Object.assign(r, { cap: 70 }); build(r); good(r); assert.ok(undo(r)); assert.deepEqual([r.cap, r.holes.length], [180, 150]);
 });
 
 test('元に戻す・やり直す', () => {

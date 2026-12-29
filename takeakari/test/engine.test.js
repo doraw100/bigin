@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DRILLS, LEVELS, CAP_MAX, readCap, layout, check, snap, tally, parsePath, scaleParts } from '../js/engine.js';
+import { DRILLS, CAP_MIN, CAP_MAX, CAP_KEEP, readCap, layout, check, snap, tally, parsePath, scaleParts } from '../js/engine.js';
 
 const S = { W: 200, H: 260 };
 const rng = (seed) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 const ok = (r, opt) => assert.deepEqual(check(r.holes, opt), []);
 
-test('使うドリルは 8 種類、穴の数は 40・70・100 と、好きな上限', () => {
+test('使うドリルは 8 種類、穴の数の上限は 40〜200', () => {
   assert.deepEqual(DRILLS, [2, 4, 6, 8, 10, 12, 14, 15]);
-  assert.deepEqual(LEVELS.map((l) => l.cap), [40, 70, 100]);
-  assert.deepEqual([{ cap: 85 }, { cap: 3 }, { cap: 9999 }, { cap: 'x' }, { level: 'easy' }, { level: 'normal' }, { level: 'hard' }, { level: 'toString' }, {}].map(readCap), [85, 10, CAP_MAX, 70, 60, 120, 180, 70, 70], '前の版の作品は、そのときの上限で開く');
+  assert.deepEqual([CAP_MIN, CAP_MAX], [40, 200]);
+  assert.deepEqual([{ cap: 85 }, { cap: 3 }, { cap: 9999 }, { cap: 'x' }, { level: 'easy' }, { level: 'normal' }, { level: 'hard' }, { level: 'toString' }, {}].map(readCap), [85, 10, CAP_KEEP, 70, 60, 120, 180, 70, 70], '前の版の作品は、そのときの上限で開く');
   assert.deepEqual([0, 3, 5, 9.2, 13, 14.4, 14.6, 99].map(snap), [2, 4, 6, 10, 14, 14, 15, 15]);
 });
 
@@ -32,7 +32,7 @@ function randomPart(r) {
 
 for (const part of [0, 1, 2, 3]) test(`どんな設計データでも、径・上限・間隔・範囲の決まりを守る(${part + 1}/4)`, () => {
   for (let seed = part * 65 + 1; seed <= part * 65 + 65; seed++) {
-    const r = rng(seed * 7919), cap = [10, 40, 70, 100, 180, CAP_MAX][seed % 6], W = seed % 4 ? 200 : 150;
+    const r = rng(seed * 7919), cap = [10, 40, 70, 100, 200, CAP_KEEP][seed % 6], W = seed % 4 ? 200 : 150;
     const parts = Array.from({ length: 1 + Math.floor(r() * 9) }, () => randomPart(r));
     const out = layout(parts, { W, H: 260, cap });
     assert.deepEqual(check(out.holes, { W, H: 260, cap }), [], `seed ${seed}`);
