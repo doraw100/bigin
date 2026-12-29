@@ -5,6 +5,7 @@
 // 穴の径・数・間隔の決まりは engine.js が守らせるので、ここでは「よい絵になること」だけを頼む。
 
 import { SAMPLES } from './samples.js';
+import { fitSizes } from './guide.js';
 
 // 3 案の方向。同じ題材でも、違う見どころの図案になるようにする
 export const DIRECTIONS = [
@@ -31,15 +32,22 @@ const AMOUNTS = [
   [200, '部品は7〜16個。主役を細部まで描き込み、2〜4mmの細かい光で奥行きや質感を足す。'],
   [1e9, '部品は10〜24個。主役を細部まで描き込み、脇役や背景も2〜4mmの細かい光で加えて、奥行きのある絵にする。'],
 ];
-const amount = (cap) => `${AMOUNTS.find(([n]) => cap <= n)[1]}線の長さは合計${Math.round((cap * 8.3) / 10) * 10}mmまで（spin や flip の複製分も含む）。`;
+// 使い手が選んだ穴の大きさ。len = 穴 1 個あたりの線の長さ(mm)
+const HOLES = {
+  small: { len: 6.4, near: '10mm', use: '使う径は 2,4,6 だけ（依頼主の希望）。細い光の線で見せる図案にする', vary: '穴の大小で描き分ける。主役の輪郭は4〜6、見せ場は6、奥や細部は2。細い線の流れ、くり返し、繊細な形を見どころにする' },
+  mixed: { len: 8.3, near: '12mm', use: '', vary: '穴の大小で描き分ける。主役の輪郭は6〜10、見せ場は12〜15、奥や細部は2〜4。4種類以上の径を使う' },
+  large: { len: 12.5, near: '20mm', use: '使う径は 8,10,12,14,15 だけ（依頼主の希望）。大きな光で力強く見せる図案にする。細かい形は表せないので、太くて単純な姿に置きかえる', vary: '穴の大小で描き分ける。主役の輪郭は10〜12、見せ場は14〜15、脇役は8。細い突起・細かい凹凸・込み入った内側の線は描かない' },
+};
+const holeOf = (hole) => HOLES[hole] || HOLES.mixed;
+const amount = (cap, hole) => `${AMOUNTS.find(([n]) => cap <= n)[1].replaceAll('2〜4mm', hole === 'large' ? '8mm' : '2〜4mm')}線の長さは合計${Math.min(1500, Math.round((cap * holeOf(hole).len) / 10) * 10)}mmまで（spin や flip の複製分も含む）。`;
 
-const rules = (cap, W, H) => `あなたは竹あかり（竹に丸い穴をあけ、中の灯りで絵を浮かび上がらせる工芸）の一流の図案家です。
+const rules = (cap, W, H, hole) => `あなたは竹あかり（竹に丸い穴をあけ、中の灯りで絵を浮かび上がらせる工芸）の一流の図案家です。
 絵そのものではなく「設計データ」を書いてください。線や輪を書けば、アプリがその上に丸い穴を等間隔に並べます。
 
 # 紙面と穴
 - 幅${W}×高さ${H}（mm）。左上が(0,0)、右が+x、下が+y。ふちから6mm以上内側に描く
 - 竹に巻くので、正面から一度に見えるのは中央の幅130mmほど。主役の見せ場（顔・目・花の芯）は x=45〜155 に置く
-- 穴の直径は 2,4,6,8,10,12,14,15 だけ。穴は全部で最大${cap}個。${amount(cap)}
+- 穴の直径は 2,4,6,8,10,12,14,15 だけ。${holeOf(hole).use && `${holeOf(hole).use}。`}穴は全部で最大${cap}個。${amount(cap, hole)}
 - 線の上の穴の中心間隔は、およそ 径×1.25+2.6mm（2mm穴で5mm、4mmで7.6mm、6mmで10mm、8mmで12.6mm、10mmで15mm、15mmで21mm）。線の長さから部品ごとの穴の数を見積もり、合計が上限の7〜9割に収まるようにする
 - 上限を超えると、線の間隔が広がって形がぼやけ、後ろに書いた部品から消える。大事な部品から順に書く
 
@@ -59,8 +67,8 @@ const rules = (cap, W, H) => `あなたは竹あかり（竹に丸い穴をあ�
 - 暗い竹に光の点だけが浮かぶ。色も塗りもないので、輪郭（シルエット）だけで何か分かる姿にする。その題材らしさを決める特徴を、少し大げさに描く
 - 主役は紙面の高さか幅の7割以上を使って大きく描く。形は実物の比率を思い出し、主な部分の位置と大きさを決めてから座標にする
 - 輪郭は必ず line（か ring）で切れ目なくたどる。hole は、目・芯・飾りの点だけに使う。つながる線は端の座標をそろえる
-- 穴の大小で描き分ける。主役の輪郭は6〜10、見せ場は12〜15、奥や細部は2〜4。4種類以上の径を使う
-- 並ぶ線どうしは12mm以上あける（2mm穴どうしなら8mm）。これより近いと1つの塊に見えるので、細い部分は1本の線か、並べた穴で表す
+- ${holeOf(hole).vary}
+- 並ぶ線どうしは${holeOf(hole).near}以上あける（2mm穴どうしなら8mm）。これより近いと1つの塊に見えるので、細い部分は1本の線か、並べた穴で表す
 - 何もない暗い場所を残す。余白があるほど光が引き立つ
 - 写実の細部や小さな文字は点では読めないので描かない
 
@@ -70,14 +78,14 @@ const rules = (cap, W, H) => `あなたは竹あかり（竹に丸い穴をあ�
 3行目から：部品を大事な順に、1行に1つ。
 JSON以外の文（説明やコードの囲み）は書かない。`;
 
-const examples = (ids) => ids.map((id) => { const s = sample(id); return `「${s.title}」（最大${s.cap}個）\n${toLines(s)}`; }).join('\n\n');
+const examples = (ids, hole) => ids.map((id) => { const s = sample(id); return `「${s.title}」（最大${s.cap}個）\n${toLines({ ...s, parts: fitSizes(s.parts, hole) })}`; }).join('\n\n');
 
-/** 新しい図案を頼む文。o: {motif, dir(DIRECTIONS の 1 つ), cap, W, H, picture(画像つきか), avoid(前に出した案。ちがう構図にしたいとき)} */
-export function designPrompt({ motif, dir, cap, W, H, picture, avoid }) {
-  return `${rules(cap, W, H)}
+/** 新しい図案を頼む文。o: {motif, dir(DIRECTIONS の 1 つ), cap, hole(穴の大きさ), W, H, picture(画像つきか), avoid(前に出した案。ちがう構図にしたいとき)} */
+export function designPrompt({ motif, dir, cap, hole, W, H, picture, avoid }) {
+  return `${rules(cap, W, H, hole)}
 
 # 手本（書き方の参考。形をそのまま使い回さない）
-${examples(cap <= 80 ? ['yuki', 'usagi'] : ['usagi', 'yuki'])}
+${examples(cap <= 80 ? ['yuki', 'usagi'] : ['usagi', 'yuki'], hole)}
 
 # 今回の依頼
 ${picture ? `添付した画像を、竹あかりの図案に描き起こしてください。写すのは主題のロゴや絵だけ。写真に写りこんだ背景・影・まわりの物は描かない。${motif ? `\n依頼主からの補足：「${motif}」` : ''}` : `題材：「${motif}」`}
@@ -87,8 +95,8 @@ ${avoid ? `前に出した案「${avoid}」とは、向き・姿・構図を変�
 }
 
 /** いまの図案をことばで直してもらう文。w: {title,idea,parts}、n: いまの穴の数、look: 絵を添えるか */
-export function revisePrompt({ work, ask, cap, W, H, n, look }) {
-  return `${rules(cap, W, H)}
+export function revisePrompt({ work, ask, cap, hole, W, H, n, look }) {
+  return `${rules(cap, W, H, hole)}
 
 # いまの図案（穴は${n}個）
 ${toLines(work)}

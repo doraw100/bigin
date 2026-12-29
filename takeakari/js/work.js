@@ -10,9 +10,9 @@ export const W = 200, H = 260; // 型紙の大きさ(mm)。A4 に、説明を添
 const MARGIN = 4;
 const r1 = (v) => Math.round(v * 10) / 10, mid = (a, b) => (a + b) / 2, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-// cap = 穴の数の上限
+// cap = 穴の数の上限、hole = 作るときに選んだ穴の大きさ(small / mixed / large)
 export const makeWork = ({ level, ...o }) => ({
-  title: '', idea: '', motif: '', dir: '', label: '', size: 100, bore: 1, center: false,
+  title: '', idea: '', motif: '', dir: '', label: '', hole: 'mixed', size: 100, bore: 1, center: false,
   parts: [], fixed: [], erase: [], holes: [], dropped: 0, state: 'ready', note: '', undo: [], redo: [], ...o, cap: readCap({ level, ...o }),
 });
 

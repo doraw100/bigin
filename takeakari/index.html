@@ -12,7 +12,7 @@
 </head>
 <body>
 <claude-header>
-  <nav aria-label="ページ内の移動"><a href="#make">つくる</a><a href="#work">図案</a><a href="#tune">直す</a><a href="#shelf">作品棚</a></nav>
+  <nav aria-label="画面の切りかえ"><button type="button" data-go="make">つくる</button><button type="button" data-go="work">図案</button><button type="button" data-go="shelf">作品棚</button></nav>
 </claude-header>
 
 <main>
@@ -45,7 +45,6 @@
   <div class="desk">
     <section id="make">
       <h1>竹あかり型紙工房</h1>
-      <p class="lead">題材を書くと、Claudeが竹あかりの図案を3つ考えます。気に入った案は、A4原寸の型紙にして竹に貼れます。</p>
       <div class="seg tabs" role="tablist" aria-label="何から作るか">
         <button type="button" role="tab" id="tab-word" aria-controls="by-word" aria-selected="true">ことば</button>
         <button type="button" role="tab" id="tab-photo" aria-controls="by-photo" aria-selected="false" tabindex="-1">写真・ロゴ</button>
@@ -53,9 +52,10 @@
       </div>
 
       <div id="by-word" role="tabpanel" aria-labelledby="tab-word">
-        <label for="motif">作りたい題材</label>
-        <textarea id="motif" rows="2" maxlength="300" placeholder="例：水面からはねる鯉。下に波をすこし"></textarea>
-        <div class="chips" id="ideas" role="group" aria-label="題材のアイデア"></div>
+        <label for="motif" class="hide">作りたい題材</label>
+        <textarea id="motif" rows="2" maxlength="300" placeholder="作りたい題材。空のままなら、おまかせ"></textarea>
+        <p class="hint" id="ideahead"></p>
+        <div class="chips" id="ideas" role="group" aria-labelledby="ideahead"></div>
       </div>
 
       <div id="by-photo" role="tabpanel" aria-labelledby="tab-photo" hidden>
@@ -82,62 +82,27 @@
       <div class="field number">
         <label for="many">穴の数 <output id="manyout" for="many"></output></label>
         <input type="range" id="many">
-        <p class="ends2" aria-hidden="true"><span>40・かんたん</span><span>200・むずかしい</span></p>
         <p class="hint" id="guidetext"></p>
-        <p class="cap">穴の大きさによる見え方のちがい</p>
-        <div class="guide" id="guide"></div>
-        <p class="hint">同じ絵を、選んだ穴の数までで並べた見本です。できあがった図案の穴の大きさは、「直す」で変えられます。</p>
+      </div>
+      <div class="field number">
+        <div class="capline"><p class="cap" id="guidecap">穴の大きさ</p><button type="button" class="link" data-open="d-guide">大きく見くらべる</button></div>
+        <div class="guide" id="guide" role="radiogroup" aria-labelledby="guidecap"></div>
       </div>
 
       <div id="call">
         <button type="button" class="main" id="go">図案を3つ考えてもらう</button>
       </div>
+      <button type="button" class="main" id="look" hidden>この図案を見る</button>
       <p class="hint" id="callhint" role="status"></p>
       <p class="alert" id="noai" role="status" hidden></p>
     </section>
 
-    <section id="work">
-      <h2 id="workhead">いまの図案</h2>
-      <label for="title">作品名</label>
-      <input type="text" id="title" maxlength="24" autocomplete="off">
-      <p id="idea"></p>
-      <div class="count"><p><b id="total">0</b>穴<span id="cap"></span></p><ul id="drills" aria-label="ドリルの径ごとの穴の数"></ul></div>
-      <p class="hint" id="drillhint">径を押すと、型紙でその穴だけが濃く見えます。</p>
+    <section id="work" aria-labelledby="workhead">
+      <h2 id="workhead" class="hide">いまの図案</h2>
+      <div class="named"><label for="title" class="hide">作品名</label><input type="text" id="title" maxlength="24" autocomplete="off" placeholder="作品名"><button type="button" class="total" data-open="d-info"><span><b id="total">0</b>穴</span><small>くわしく</small></button></div>
       <p class="alert" id="warn" hidden></p>
-      <div class="row"><button type="button" class="main" id="pdf">型紙をPDFで保存</button><button type="button" id="keep">作品棚に入れる</button></div>
-      <p class="hint" id="printhint">A4に原寸で入ります。印刷は「実際のサイズ（100%）」を選び、紙の下にある線が5cmか、定規で確かめてから竹に貼ってください。</p>
-      <p class="alert" id="saved" role="status" hidden></p>
-    </section>
-
-    <section id="tune">
-      <h2>直す</h2>
-      <form id="askform">
-        <label for="wish">ことばで直してもらう</label>
-        <textarea id="wish" rows="2" maxlength="400" placeholder="例：尾びれをもっと大きく、泡は少なめに"></textarea>
-        <div class="chips" id="wishes" role="group" aria-label="直し方の例"></div>
-        <div class="row"><button type="submit" id="send">このとおりに直す</button><button type="button" id="polish">Claudeに見て仕上げてもらう</button><button type="button" id="another">この案だけ考え直す</button></div>
-      </form>
-      <fieldset id="knobs">
-        <legend class="hide">形と大きさ</legend>
-        <div class="field"><label for="size">図案の大きさ <output id="sizeout" for="size"></output></label><input type="range" id="size" min="40" max="100" step="1" value="100"></div>
-        <div class="field"><label for="many2">穴の数 <output id="many2out" for="many2"></output></label><input type="range" id="many2"></div>
-        <div class="field"><label for="dia">竹の直径 <output id="diaout" for="dia"></output></label><input type="range" id="dia" min="60" max="150" step="5" value="100"></div>
-        <p class="hint" id="wide"></p>
-        <div class="row"><button type="button" id="fit">正面から見える幅に収める</button></div>
-        <p class="cap" id="borecap">穴の大きさ</p>
-        <div class="seg" role="radiogroup" aria-labelledby="borecap">
-          <label><input type="radio" name="bore" value="0.75">小さめ</label><label><input type="radio" name="bore" value="1" checked>もとのまま</label><label><input type="radio" name="bore" value="1.3">大きめ</label>
-        </div>
-        <p class="cap" id="lightcap">光の色</p>
-        <div class="seg" id="lights" role="radiogroup" aria-labelledby="lightcap"></div>
-        <p class="cap">穴をひとつずつ直す</p>
-        <p class="hint">型紙の穴を押すと、径を変える・動かす・消すができます。何もないところを押すと、穴を足せます。</p>
-        <div class="row"><button type="button" id="byhand">型紙で穴を直す</button></div>
-      </fieldset>
-      <div id="others">
-        <p class="cap">ほかの形で保存</p>
-        <div class="row"><button type="button" id="png">型紙の画像</button><button type="button" id="svg">型紙のSVG</button><button type="button" id="photoout">あかりの絵</button></div>
-      </div>
+      <div class="row two"><button type="button" class="main" id="saver" data-open="d-save">型紙を保存</button><button type="button" id="keep">作品棚に入れる</button></div>
+      <div class="edits" role="group" aria-label="直す"><button type="button" id="open-ask" data-open="d-ask">ことばで直す</button><button type="button" data-open="d-knobs">大きさと穴</button><button type="button" data-open="d-lamp">竹と光</button><button type="button" id="byhand">1穴ずつ直す</button></div>
     </section>
   </div>
 </main>
@@ -148,6 +113,58 @@
   <div id="empty"><canvas width="220" height="330" aria-hidden="true"></canvas><p>まだ何もありません。気に入った図案は「作品棚に入れる」で残せます。次に開いたときも、続きから直せます。</p></div>
   <ul id="items"></ul>
 </section>
+
+<dialog id="d-guide" aria-labelledby="d-guide-t">
+  <header><h2 id="d-guide-t">穴の大きさによる見え方</h2><button type="button" class="shut">閉じる</button></header>
+  <p class="hint">同じ絵を、いま選んでいる穴の数までで並べた見本です。</p>
+  <div class="compare" id="compare"></div>
+</dialog>
+<dialog id="d-info" aria-labelledby="d-info-t">
+  <header><h2 id="d-info-t">図案のくわしい内容</h2><button type="button" class="shut">閉じる</button></header>
+  <p id="idea"></p>
+  <p><span id="cap"></span></p>
+  <ul id="drills" aria-label="ドリルの径ごとの穴の数"></ul>
+  <p class="hint" id="drillhint">径を押すと、型紙でその穴だけが濃く見えます。</p>
+</dialog>
+<dialog id="d-ask" aria-labelledby="d-ask-t">
+  <header><h2 id="d-ask-t">ことばで直す</h2><button type="button" class="shut">閉じる</button></header>
+      <form id="askform">
+        <label for="wish" class="hide">直してほしいこと</label>
+        <textarea id="wish" rows="2" maxlength="400" placeholder="例：尾びれをもっと大きく、泡は少なめに"></textarea>
+        <div class="chips" id="wishes" role="group" aria-label="直し方の例"></div>
+        <div class="row"><button type="submit" class="main" id="send">このとおりに直す</button><button type="button" id="polish">Claudeに見て仕上げてもらう</button><button type="button" id="another">この案だけ考え直す</button></div>
+      </form>
+</dialog>
+<dialog id="d-knobs" aria-labelledby="d-knobs-t">
+  <header><h2 id="d-knobs-t">大きさと穴</h2><button type="button" class="shut">閉じる</button></header>
+  <fieldset id="knobs">
+    <legend class="hide">大きさと穴</legend>
+    <div class="field"><label for="size">図案の大きさ <output id="sizeout" for="size"></output></label><input type="range" id="size" min="40" max="100" step="1" value="100"></div>
+    <div class="field"><label for="many2">穴の数 <output id="many2out" for="many2"></output></label><input type="range" id="many2"></div>
+    <p class="cap" id="borecap">穴の大きさ</p>
+        <div class="seg" role="radiogroup" aria-labelledby="borecap">
+          <label><input type="radio" name="bore" value="0.75">小さめ</label><label><input type="radio" name="bore" value="1" checked>もとのまま</label><label><input type="radio" name="bore" value="1.3">大きめ</label>
+        </div>
+  </fieldset>
+</dialog>
+<dialog id="d-lamp" aria-labelledby="d-lamp-t">
+  <header><h2 id="d-lamp-t">竹と光</h2><button type="button" class="shut">閉じる</button></header>
+  <div class="field"><label for="dia">竹の直径 <output id="diaout" for="dia"></output></label><input type="range" id="dia" min="60" max="150" step="5" value="100"></div>
+  <p class="hint" id="wide"></p>
+  <div class="row"><button type="button" id="fit">正面から見える幅に収める</button></div>
+  <p class="cap" id="lightcap">光の色</p>
+  <div class="seg" id="lights" role="radiogroup" aria-labelledby="lightcap"></div>
+</dialog>
+<dialog id="d-save" aria-labelledby="d-save-t">
+  <header><h2 id="d-save-t">型紙を保存</h2><button type="button" class="shut">閉じる</button></header>
+  <div class="row"><button type="button" class="main" id="pdf">PDFで保存（A4原寸）</button></div>
+  <p class="hint" id="printhint">印刷は「実際のサイズ（100%）」を選び、紙の下にある線が5cmか、定規で確かめてから竹に貼ってください。</p>
+      <div id="others">
+        <p class="cap">ほかの形で保存</p>
+        <div class="row"><button type="button" id="png">型紙の画像</button><button type="button" id="svg">型紙のSVG</button><button type="button" id="photoout">あかりの絵</button></div>
+      </div>
+  <p class="alert" id="saved" role="status" hidden></p>
+</dialog>
 
 <p class="hide" id="say" role="status" aria-live="polite"></p>
 <script type="module" src="js/app.js"></script>

@@ -35,11 +35,12 @@ Claude の案でも、写真からでも、`js/engine.js` を通った穴は必�
 
 | ファイル | 役割 |
 |---|---|
-| `index.html`・`style.css` | 画面 |
+| `index.html`・`style.css` | 画面（「つくる・図案・作品棚」の3つと、直す・保存のポップアップ） |
 | `js/app.js` | 画面のまとめ役 |
 | `js/engine.js` | 設計データを穴に変える。上の決まりを守らせる |
 | `js/ai.js` | Claude への頼み方と、返事の読み取り |
 | `js/trace.js` | 写真・ロゴ・文字の形を、AI を使わずに写しとる |
+| `js/ideas.js` | 穴の数・穴の大きさ・季節に合う題材のアイデア |
 | `js/guide.js`・`js/guide-data.js` | 穴の大きさによる見え方の見本。絵は `tools/make-guide.mjs` で作る |
 | `js/work.js` | 図案1つ分のデータと、大きさ・手直し・元に戻す |
 | `js/scene.js` | 竹の立体の絵（WebGL2）。使えないときは `js/glow.js` の平らな絵に切りかわる |

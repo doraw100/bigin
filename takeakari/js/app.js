@@ -11,7 +11,8 @@ import { maskOf, thickness, traceParts, readImage, sizedSvg, textImage, dotText 
 import { templatePdf, COLORS } from './pdf.js';
 import { sheetCanvas, sheetSvg, saveFile, saveSorry } from './export.js';
 import { openShelf } from './store.js';
-import { SIZES, guideHoles, guideText } from './guide.js';
+import { SIZES, guideHoles, guideText, fitSizes } from './guide.js';
+import { ideasFor } from './ideas.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (name, at = {}, ...kids) => { // 文字はすべて文字として入れる(タグとして読ませない)
@@ -27,7 +28,42 @@ const inClaude = !!window.claude?.use;
 const S = { tab: 'word', view: 'light', dia: 100, light: 'candle', works: [], cur: 0, prev: null, making: false, follow: false, live: null };
 const now = () => S.works[S.cur];
 
-const wanted = () => ({ cap: +$('many').value }); // これから作る図案の、穴の数の上限
+const wanted = () => ({ cap: +$('many').value, hole: document.querySelector('[name=hole]:checked')?.value || 'mixed' }); // これから作る図案の、穴の数の上限と穴の大きさ
+
+/* ---------- 画面の切りかえとポップアップ ---------- */
+
+const PAGES = ['make', 'work', 'shelf'];
+/** 画面を切りかえる。戻るボタンでも前の画面に戻れるように、履歴に残す */
+function go(page, keep = true) {
+  shut();
+  if (document.body.dataset.page === page) { scrollTo(0, 0); return; }
+  document.body.dataset.page = page;
+  for (const b of document.querySelectorAll('[data-go]')) if (b.dataset.go === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  if (keep) try { history.pushState({ page }, ''); } catch { /* 履歴が使えない画面では、切りかえだけ */ }
+  scrollTo(0, 0); scene.dirty = true; scene.wake(); paint();
+}
+addEventListener('popstate', (e) => go(PAGES.includes(e.state?.page) ? e.state.page : 'make', false));
+for (const b of document.querySelectorAll('[data-go]')) b.addEventListener('click', () => go(b.dataset.go));
+
+let opener = null; // ポップアップを開いたボタン
+const FULL = ['d-guide', 'd-save']; // うしろを暗くするもの。ほかは、竹を見ながら使う
+function shut() { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); }
+function pop(id, by) {
+  shut();
+  const d = $(id); opener = by;
+  if (id === 'd-guide') paintCompare();
+  if (FULL.includes(id)) { d.showModal(); return; }
+  d.show();
+  document.body.dataset.sheet = id; fitSheet(); scrollTo(0, 0);
+}
+const fitSheet = () => { const d = document.querySelector('dialog[open]'); if (d) document.body.style.setProperty('--sheet', `${d.offsetHeight}px`); };
+for (const b of document.querySelectorAll('[data-open]')) b.addEventListener('click', () => pop(b.dataset.open, b));
+for (const d of document.querySelectorAll('dialog')) {
+  d.querySelector('.shut').addEventListener('click', () => d.close());
+  d.addEventListener('close', () => { delete document.body.dataset.sheet; if (opener?.offsetParent && d.contains(document.activeElement) || document.activeElement === document.body) opener?.focus({ preventScroll: true }); opener = null; });
+  d.addEventListener('click', (e) => { if (e.target === d && FULL.includes(d.id)) { const r = d.getBoundingClientRect(); if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) d.close(); } }); // 外側を押したら閉じる
+}
+addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
 
 /* ---------- 舞台 ---------- */
 
@@ -67,8 +103,10 @@ const faceFront = () => { scene.turn = Math.atan2(Math.sin(scene.turn), Math.cos
 /* ---------- 描き直し ---------- */
 
 let queued = 0, shown = null;
-const paint = () => { queued ||= requestAnimationFrame(() => { queued = 0; if (!S.works.length) return; paintStage(); paintStrip(); paintNote(); paintWork(); }); };
+const paint = () => { queued ||= requestAnimationFrame(() => { queued = 0; if (!S.works.length) return; paintLive(); paintStage(); paintStrip(); paintNote(); paintWork(); }); };
 
+// 写真や文字から作っている間は、スマホの「つくる」画面にも 3 案の小さな絵を出す
+function paintLive() { const live = S.tab !== 'word' && S.live === S.works; document.body.toggleAttribute('data-live', live); $('look').hidden = !live; }
 function paintStage() {
   const w = now(), light = S.view === 'light', o = scene.o;
   $('lampbox').hidden = !light; $('mat').hidden = light;
@@ -109,7 +147,7 @@ function paintStrip() {
     if (cw && (was?.holes !== holes || was.light !== S.light || cv.width !== cw || cv.height !== ch)) { cv.width = cw; cv.height = ch; drawFlat(cv, { holes, W, H, light: S.light, bg: '#0a1412', fit: w.holes.length > 8 ? 8 : 0, room: w.size < 100 ? fullBox(w) : null }); thumbs.set(cv, { holes, light: S.light }); }
   });
 }
-function choose(i) { S.cur = i; S.follow = false; paint(); }
+function choose(i) { S.cur = i; S.follow = false; paint(); if (document.body.dataset.page === 'make' && innerWidth < 680) go('work'); }
 function swapBack() { const p = S.prev; S.prev = { works: S.works, cur: S.cur }; S.works = p.works; S.cur = p.cur; S.live = null; paint(); }
 function replaceWorks(works) { S.prev = { works: S.works, cur: S.cur }; S.works = works; S.cur = 0; }
 
@@ -129,7 +167,7 @@ function paintWork() {
   const w = now(), n = w.holes.length, busy = !!w.ctl, cap = w.cap, b = boxOf(w.holes), front = frontWidth(S.dia), round = Math.round(Math.PI * S.dia);
   put('title', w.title); $('workhead').textContent = w.sample && !w.undo.length ? '見本の図案' : 'いまの図案';
   $('idea').textContent = w.idea; $('idea').hidden = !w.idea;
-  $('total').textContent = n; $('cap').textContent = `（上限${cap}穴）`;
+  $('total').textContent = n; $('cap').textContent = `穴は${n}個（上限${cap}個）`;
   const list = tally(w.holes);
   if (sheet.only && !list.some((t) => t.d === sheet.only)) sheet.only = 0;
   $('drills').replaceChildren(...list.map(({ d, n: m }) => el('li', {}, el('button', { type: 'button', style: `--c:${COLORS[d]};--d:${d}`, 'aria-pressed': String(sheet.only === d), 'aria-label': `${d}mmの穴が${m}個`, onclick: () => only(d) }, el('i'), el('span', {}, `${d}mm`), el('b', {}, m)))));
@@ -138,7 +176,7 @@ function paintWork() {
   $('warn').hidden = !(bad || less);
   $('warn').textContent = bad ? '近すぎる穴か、多すぎる穴があります。「図案の大きさ」を動かすと並べ直します。' : `穴の数に収めるため、後ろの部品を${w.dropped}個省きました。図案を大きくするか、穴の数の上限を上げると戻ります。`;
   $('knobs').disabled = busy || !n;
-  for (const id of ['pdf', 'png', 'svg', 'photoout', 'keep', 'send', 'polish']) $(id).disabled = busy || !n;
+  for (const id of ['pdf', 'png', 'svg', 'photoout', 'keep', 'saver', 'byhand', 'send', 'polish']) $(id).disabled = busy || !n;
   $('another').hidden = !w.again || w.state === 'error'; $('another').disabled = busy;
   const same = w.sid && w.kept === w.holes && w.keptTitle === w.title;
   $('keep').textContent = same ? '作品棚に入れました' : w.sid ? '作品棚を更新する' : '作品棚に入れる';
@@ -152,10 +190,10 @@ function paintWork() {
   for (const r of document.getElementsByName('bore')) r.checked = +r.value === w.bore;
   $('many2').value = cap; $('many2out').textContent = `${cap}穴まで`; $('many2').setAttribute('aria-valuetext', `${cap}穴まで`);
   for (const r of document.getElementsByName('light')) r.checked = r.value === S.light;
-  $('go').textContent = S.making ? '止める' : S.tab === 'photo' ? 'Claudeに描き起こしてもらう' : '図案を3つ考えてもらう';
+  $('go').textContent = S.making ? '止める' : S.tab === 'photo' ? 'Claudeに描き起こしてもらう' : $('motif').value.trim() ? '図案を3つ考えてもらう' : 'おまかせで3つ考えてもらう';
   $('go').classList.toggle('main', !S.making);
 }
-function only(d) { const on = sheet.highlight(d); if (on) { see('sheet'); toStage(); } else paint(); }
+function only(d) { const on = sheet.highlight(d); if (on) see('sheet'); else paint(); }
 function see(v) { S.view = v; paint(); if (v === 'sheet') requestAnimationFrame(paintStage); }
 
 /* ---------- Claude に頼む ---------- */
@@ -165,7 +203,7 @@ const asking = inClaude ? window.claude.use('sample').catch(() => null).then((f)
 function noClaude(why) {
   $('noai').hidden = false;
   $('noai').textContent = why || (inClaude ? 'この画面ではClaudeを呼び出せません。Claudeにログインして開くと使えます。写真・ロゴや文字からの図案づくり、手直し、型紙の保存は、このまま使えます。' : 'Claudeに考えてもらう機能は、このページをClaudeの中で開くと使えます。写真・ロゴや文字からの図案づくり、手直し、型紙の保存は、このまま使えます。');
-  $('call').hidden = true; $('askform').hidden = true;
+  $('call').hidden = true; $('askform').hidden = true; $('open-ask').hidden = true;
 }
 
 /** Claude に 1 案を頼み、届いた部品から順に穴を並べる。old があれば、直す前の部品を残しながら入れかえていく */
@@ -185,13 +223,13 @@ async function request(w, prompt, { images, old, wait }) {
         w.title = d.title || w.title; w.idea = d.idea || w.idea;
         if (!d.parts.length) { paint(); return; }
         w.state = 'drawing';
-        w.parts = old ? [...d.parts, ...old.slice(d.parts.length)] : [...d.parts];
+        w.parts = old ? [...d.parts, ...old.slice(d.parts.length)] : fitSizes([...d.parts], w.hole);
         if (S.follow && S.works.includes(w)) { S.cur = S.works.indexOf(w); S.follow = false; } // はじめに描き始めた案を舞台に出す
         timer ||= setTimeout(grow, Math.max(0, 180 - (performance.now() - last)));
       },
     });
     clearTimeout(timer);
-    w.parts = r.parts; w.state = 'ready'; w.note = r.truncated ? '長くなりすぎたため、途中までの図案です。' : '';
+    w.parts = old ? r.parts : fitSizes(r.parts, w.hole); w.state = 'ready'; w.note = r.truncated ? '長くなりすぎたため、途中までの図案です。' : '';
     build(w);
     return true;
   } catch (e) {
@@ -207,10 +245,10 @@ async function request(w, prompt, { images, old, wait }) {
 }
 const stopAll = (list = S.works) => list.forEach((w) => w.ctl?.abort());
 
-/** 新しい案をまとめて頼む。jobs: [{label, dir, ask(avoid)→頼む文}] */
+/** 新しい案をまとめて頼む。jobs: [{dir, motif, ask(avoid)→頼む文}] */
 async function create(jobs, base, images) {
   stopAll();
-  const set = jobs.map((j) => makeWork({ ...base, dir: j.dir.id, label: j.dir.label, ...wanted() }));
+  const set = jobs.map((j) => makeWork({ ...base, motif: j.motif || '', dir: j.dir.id, label: j.dir.label, ...wanted() }));
   replaceWorks(set);
   Object.assign(S, { making: true, follow: true, view: 'light', live: null });
   faceFront(); toStage();
@@ -223,13 +261,7 @@ async function create(jobs, base, images) {
   if (n) say(`図案が${n}つできました`);
   paint();
 }
-// 舞台が見えるところまで動かす。広い画面では舞台がたいてい見えているので、切れているときだけ(show があれば、その欄へ)
-function toStage(show) {
-  const behavior = scene.still ? 'auto' : 'smooth';
-  if (innerWidth < 680) scrollTo({ top: 0, behavior });
-  else if (show) $(show).scrollIntoView({ behavior, block: 'start' });
-  else { const cut = $('stage').getBoundingClientRect().top - parseFloat(getComputedStyle($('stage')).top); if (cut < -1) scrollBy({ top: cut, behavior }); }
-}
+const toStage = () => go('work'); // 図案の画面へ
 
 const picked = (w) => new Promise((ok) => { const cv = document.createElement('canvas'); cv.width = 600; cv.height = 780; drawFlat(cv, { holes: w.holes, W, H, light: 'bulb', bg: '#0a1412' }); cv.toBlob(ok, 'image/png'); });
 async function revise(text, look) {
@@ -237,7 +269,7 @@ async function revise(text, look) {
   if (w.ctl || !w.holes.length) return;
   remember(w); toStage(); S.view = 'light';
   const images = look && ask && (await ask.limits?.().catch(() => null))?.images ? [await picked(w)] : undefined;
-  const ok = await request(w, revisePrompt({ work: w, ask: text, cap: w.cap, W, H, n: w.holes.length, look: !!images }), { images, old: w.parts, wait: look ? 'Claudeが仕上がりを見ています' : 'Claudeが直し方を考えています' });
+  const ok = await request(w, revisePrompt({ work: w, ask: text, cap: w.cap, hole: w.hole, W, H, n: w.holes.length, look: !!images }), { images, old: w.parts, wait: look ? 'Claudeが仕上がりを見ています' : 'Claudeが直し方を考えています' });
   if (ok) say('図案を直しました');
   return ok;
 }
@@ -246,14 +278,13 @@ $('go').addEventListener('click', async () => {
   if (S.making) { stopAll(); return; }
   if (S.tab === 'photo') {
     if (!photo.file) { hint('先に、写真かロゴを選んでください。'); return; }
-    const blob = await photoBlob(), motif = '', { cap } = wanted();
-    create(REDRAWS.map((dir) => ({ dir, ask: (avoid) => designPrompt({ motif, dir, cap, W, H, picture: true, avoid }) })), { title: '' }, [blob]);
+    const blob = await photoBlob(), motif = '', { cap, hole } = wanted();
+    create(REDRAWS.map((dir) => ({ dir, ask: (avoid) => designPrompt({ motif, dir, cap, hole, W, H, picture: true, avoid }) })), { title: '' }, [blob]);
     return;
   }
-  const motif = $('motif').value.trim(), { cap } = wanted();
-  if (!motif) { hint('作りたい題材を書いてください。下のアイデアを押しても入ります。'); $('motif').focus(); return; }
+  const typed = $('motif').value.trim(), { cap, hole } = wanted(), list = shownIdeas(); // 空なら、いま出ているアイデアから 1 案ずつ
   hint('');
-  create(DIRECTIONS.map((dir) => ({ dir, ask: (avoid) => designPrompt({ motif, dir, cap, W, H, avoid }) })), { motif });
+  create(DIRECTIONS.map((dir, i) => { const motif = typed || list[i % list.length]; return { dir, motif, ask: (avoid) => designPrompt({ motif, dir, cap, hole, W, H, avoid }) }; }), {});
 });
 const hint = (t) => { $('callhint').textContent = t; };
 $('stop').addEventListener('click', () => (S.making ? stopAll() : now().ctl?.abort()));
@@ -265,22 +296,18 @@ $('polish').addEventListener('click', () => revise(POLISH, true));
 
 /* ---------- 題材のアイデア ---------- */
 
-const year = new Date().getFullYear(), month = new Date().getMonth() + 1;
-const zodiac = (y) => ['ねずみ', '牛', '虎', 'うさぎ', '龍', '蛇', '馬', 'ひつじ', '猿', 'にわとり', '犬', 'いのしし'][(y - 4) % 12];
-const SEASON = {
-  冬: ['雪の結晶と椿', '松にとまる鶴', '富士山と初日の出', '梅とうぐいす', '雪だるまの親子', '南天の実'],
-  春: ['満開の桜の枝', '鯉のぼり', '藤の花と蝶', 'たけのこ', '子育てのつばめ', '菜の花とてんとう虫'],
-  夏: ['打ち上げ花火', '朝顔', '蛍と小川', '風鈴と金魚', '天の川と七夕の笹', '海を泳ぐ海亀'],
-  秋: ['満月と跳ねるうさぎ', '紅葉の流れ', '赤とんぼとすすき', 'ふくろうと月', '稲穂とすずめ', '葡萄の房'],
-};
-const ALWAYS = ['雲をのぼる龍', '波と千鳥', '招き猫', '麻の葉の文様', '羽を広げた鳳凰', '竹林の虎', '蓮の花', '城と三日月', '夜汽車', '鹿と若葉', '五重塔', '唐草の文様'];
-let turn = 0;
+let turn = 0, asked = '';
+const PER = 4;
+function shownIdeas() { const { cap, hole } = wanted(), all = ideasFor(cap, hole); return Array.from({ length: Math.min(PER, all.length) }, (_, i) => all[(turn * PER + i) % all.length]); }
+/** 穴の数や大きさを変えるたびに、それに合う題材へ入れかえる */
 function paintIdeas() {
-  const s = month < 3 || month === 12 ? '冬' : month < 6 ? '春' : month < 9 ? '夏' : '秋';
-  const eto = month >= 10 ? `来年の干支・${zodiac(year + 1)}` : month === 1 ? `今年の干支・${zodiac(year)}` : null;
-  const all = [...(eto ? [eto] : []), ...SEASON[s], ...ALWAYS], n = 5, list = Array.from({ length: n }, (_, i) => all[(turn * n + i) % all.length]);
-  $('ideas').replaceChildren(...list.map((t) => el('button', { type: 'button', onclick: () => { $('motif').value = t.replace(/^.年の干支・/, ''); hint(''); } }, t)), el('button', { type: 'button', class: 'more', onclick: () => { turn++; paintIdeas(); } }, 'ほかのアイデア'));
+  const { cap, hole } = wanted(), list = shownIdeas(), key = list.join();
+  $('ideahead').textContent = `${cap}穴・${SIZES.find((s) => s.id === hole).label}に向く題材`;
+  if (key === asked) return;
+  asked = key;
+  $('ideas').replaceChildren(...list.map((t) => el('button', { type: 'button', onclick: () => { $('motif').value = t; hint(''); paint(); } }, t)), el('button', { type: 'button', class: 'more', onclick: () => { turn++; paintIdeas(); $('ideas').lastChild.focus(); } }, 'ほかのアイデア'));
 }
+$('motif').addEventListener('input', () => paint());
 const WISHES = ['もっと単純に、輪郭をはっきり', '主役をひとまわり大きく', 'まわりに小さな星を散らす', '余白を広く、静かな感じに'];
 $('wishes').replaceChildren(...WISHES.map((t) => el('button', { type: 'button', onclick: () => { $('wish').value = t; $('wish').focus(); } }, t)));
 
@@ -289,7 +316,7 @@ $('wishes').replaceChildren(...WISHES.map((t) => el('button', { type: 'button', 
 const HOWS = { line: '線', edge: 'ふち', pack: '大小の穴' };
 /** AI を使わない案を並べる。つまみを動かしている間は同じ場所に入れかえ、手直しした案は「前の案」に残す。fresh = 別の画像になった */
 function lay(list, fresh) {
-  const set = list.map((o) => build(makeWork({ ...wanted(), ...o })));
+  const set = list.map((o) => { const w = wanted(); return build(makeWork({ ...w, ...o, parts: o.dir === 'dot' && w.hole === 'large' ? o.parts : fitSizes(o.parts, w.hole) })); });
   if (!set.some((w) => w.holes.length)) return false;
   const again = S.live === S.works && !S.works.some((w) => w.undo.length || w.sid), dir = fresh ? '' : now().dir;
   stopAll();
@@ -320,7 +347,7 @@ async function takePhoto(f) {
   $('pic').src = photo.url; $('drop').hidden = true; $('photo').hidden = false;
   $('depth').value = 0; $('invert').checked = false; paintDepth(); paintCrop();
   tab('photo');
-  if (await retrace(true)) toStage();
+  await retrace(true);
 }
 /** Claude に見せる画像。囲んだ範囲だけを、長い辺 1200px までに縮める */
 async function photoBlob() {
@@ -413,16 +440,20 @@ for (const r of document.getElementsByName('bore')) r.addEventListener('change',
   $('many2').addEventListener('change', () => { sliding = false; });
 }
 for (const id of ['many', 'many2']) Object.assign($(id), { min: CAP_MIN, max: CAP_MAX, step: CAP_STEP, value: CAP_FIRST });
-$('guide').append(...SIZES.map((s) => el('figure', {}, el('canvas', { id: `guide-${s.id}`, width: 220, height: 286, 'aria-hidden': 'true' }), el('figcaption', {}, el('b', {}, s.label), el('small', {}, s.mm), el('span', {}, s.text)))));
+const face = (s, id) => el('canvas', { id: `${id}-${s.id}`, width: 220, height: 286, 'aria-hidden': 'true' });
+$('guide').append(...SIZES.map((s) => el('label', {}, el('input', { type: 'radio', name: 'hole', value: s.id, checked: s.id === 'mixed' }), face(s, 'guide'), s.label, el('small', {}, s.mm))));
+$('compare').append(...SIZES.map((s) => el('figure', {}, face(s, 'big'), el('figcaption', {}, el('b', {}, s.label), el('small', {}, s.mm), el('span', {}, s.text)))));
+const faces = (id) => { for (const s of SIZES) drawFlat($(`${id}-${s.id}`), { holes: guideHoles(s.id, wanted().cap), W, H, bg: '#0a1412' }); };
+const paintCompare = () => faces('big');
 function paintGuide() {
   const { cap } = wanted();
   $('manyout').textContent = `${cap}穴まで`; $('many').setAttribute('aria-valuetext', `${cap}穴まで`); $('guidetext').textContent = guideText(cap);
-  for (const s of SIZES) drawFlat($(`guide-${s.id}`), { holes: guideHoles(s.id, cap), W, H, bg: '#0a1412' });
+  faces('guide'); paintIdeas();
 }
-$('many').addEventListener('input', () => {
-  paintGuide();
-  clearTimeout(paintGuide.timer); paintGuide.timer = setTimeout(() => { if (S.tab === 'photo' && photo.file) retrace(); if (S.tab === 'text') letters(); }, 120);
-});
+const reshape = () => { clearTimeout(reshape.timer); reshape.timer = setTimeout(() => { if (S.tab === 'photo' && photo.file) retrace(); if (S.tab === 'text') letters(); }, 120); };
+$('many').addEventListener('input', () => { turn = 0; paintGuide(); reshape(); });
+$('guide').addEventListener('change', () => { turn = 0; paintIdeas(); reshape(); });
+$('look').addEventListener('click', () => go('work'));
 $('dia').addEventListener('input', (e) => { S.dia = +e.target.value; paint(); });
 $('fit').addEventListener('click', () => edit((w) => fitFront(w, S.dia)));
 {
@@ -479,7 +510,7 @@ function openWork(o) {
   const w = revive({ ...o, label: o.title, state: 'ready' });
   Object.assign(w, { sid: o.id, kept: w.holes, keptTitle: w.title });
   replaceWorks([w]); S.live = null; S.dia = o.dia; if (LIGHTS[o.light]) S.light = o.light;
-  S.view = 'light'; faceFront(); paint(); toStage('work');
+  S.view = 'light'; faceFront(); paint(); toStage();
 }
 function paintShelf(list) {
   $('empty').hidden = !!list.length;
@@ -511,9 +542,9 @@ function paintShelf(list) {
 
 const plain = (w) => { const { ctl, again, undo: u, redo: r, box, boxFor, kept, keptTitle, state, note, wait, t0, stopped, ...o } = w; return { ...o, clean: kept === w.holes }; };
 function start(d) {
-  paintIdeas();
   for (const id of ['motif', 'words', 'wish']) if (typeof d[id] === 'string') $(id).value = d[id];
   if (Number.isFinite(d.cap)) $('many').value = d.cap;
+  for (const r of document.getElementsByName('hole')) if (r.value === d.hole) r.checked = true;
   paintGuide();
   if (LIGHTS[d.light]) S.light = d.light;
   if (d.dia >= 60 && d.dia <= 150) S.dia = d.dia;
@@ -521,6 +552,7 @@ function start(d) {
   S.works = old.length ? old : SAMPLES.map((s) => build(makeWork({ ...s, label: s.title, sample: true })));
   S.cur = Math.min(d.cur | 0, S.works.length - 1);
   tab(TABS.includes(d.tab) ? d.tab : 'word');
+  go(PAGES.includes(d.page) ? d.page : 'make', false);
   if (!inClaude) noClaude();
   if (!scene.still) { scene.turn = -0.75; scene.face(0); }
   scene.start(); paint();
@@ -529,7 +561,8 @@ function start(d) {
 }
 new IntersectionObserver(([e]) => (e.isIntersecting ? scene.start() : scene.stop())).observe($('view'));
 new ResizeObserver(() => { scene.dirty = true; scene.wake(); paint(); }).observe($('view'));
+for (const d of document.querySelectorAll('dialog')) new ResizeObserver(fitSheet).observe(d);
 
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ motif: $('motif').value, words: $('words').value, wish: $('wish').value, tab: S.tab, ...wanted(), dia: S.dia, light: S.light, cur: S.cur, works: S.works.filter((w) => w.holes.length).map(plain) }));
+hot?.snapshot?.(() => ({ motif: $('motif').value, words: $('words').value, wish: $('wish').value, tab: S.tab, page: document.body.dataset.page, ...wanted(), dia: S.dia, light: S.light, cur: S.cur, works: S.works.filter((w) => w.holes.length).map(plain) }));
 if (hot?.ready) hot.ready((d) => start(d || {})); else start(hot?.data || {});

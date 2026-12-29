@@ -548,8 +548,9 @@ function placeHoles(board, part, index, take = Infinity) {
   for (const p of pointsOf(part).slice(0, take)) {
     if (!Array.isArray(p)) continue;
     let k = DRILLS.indexOf(snap(num(p[2], part._mm[0])));
+    const low = Math.min(num(part.min, 2), DRILLS[k]); // 「大きい穴」で作る図案では、入らなくても min より小さくはしない
     // ぶつかるときは、ひとまわり小さいドリルで試す
-    for (; k >= 0; k--) { const got = board.put(num(p[0]), num(p[1]), DRILLS[k], part._tf, index); if (got) { count += got; break; } if (part.fixed) break; }
+    for (; k >= 0 && DRILLS[k] >= low; k--) { const got = board.put(num(p[0]), num(p[1]), DRILLS[k], part._tf, index); if (got) { count += got; break; } if (part.fixed) break; }
   }
   return count;
 }
