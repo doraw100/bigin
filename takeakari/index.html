@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>竹あかり型紙工房</title>
+<meta name="claude:search" content="竹に丸い穴をあけて中の灯りで絵を浮かび上がらせる「竹あかり」の、穴の図案を作る道具です。題材を書くとClaudeが図案を3つ考え、写真・ロゴ・文字の形を写しとることもできます。夜の竹林に立つ竹に穴がひとつずつ灯り、回して眺めたり、穴を手で直したりして、A4原寸の型紙をPDFで保存します。竹灯籠、バンブーランタン、ドリル穴あけパターンの作成アプリ。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Kaisei+Decol:wght@700&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<claude-header>
+  <nav aria-label="ページ内の移動"><a href="#make">つくる</a><a href="#work">図案</a><a href="#tune">直す</a><a href="#shelf">作品棚</a></nav>
+</claude-header>
+
+<main>
+  <section class="stage" id="stage" aria-label="図案の見え方">
+    <div class="view" id="view">
+      <div class="lamp" id="lampbox" tabindex="0" role="img" aria-label="竹あかりの立体の絵"><canvas id="lamp"></canvas></div>
+      <div class="mat" id="mat" hidden></div>
+      <p class="name" id="name" aria-hidden="true"></p>
+      <div class="switch" role="group" aria-label="見え方">
+        <button type="button" id="see-light" aria-pressed="true">あかり</button><button type="button" id="see-sheet" aria-pressed="false">型紙</button>
+      </div>
+      <div class="tools">
+        <button type="button" id="front">正面へ</button>
+        <button type="button" id="undo">戻す</button>
+        <button type="button" id="redo">やり直す</button>
+        <button type="button" id="zoom">拡大</button>
+      </div>
+      <p class="tip" id="tip"></p>
+      <div class="note" id="note" hidden>
+        <p><span id="notetext"></span> <span id="notetime"></span></p>
+        <button type="button" id="stop">止める</button><button type="button" id="again">もう一度</button><button type="button" id="hush">閉じる</button>
+      </div>
+    </div>
+    <div class="under">
+      <div class="strip" id="strip" role="tablist" aria-label="図案の候補"></div>
+      <div class="bar" id="bar" role="group" aria-label="選んだ穴" hidden></div>
+    </div>
+  </section>
+
+  <div class="desk">
+    <section id="make">
+      <h1>竹あかり型紙工房</h1>
+      <p class="lead">題材を書くと、Claudeが竹あかりの図案を3つ考えます。気に入った案は、A4原寸の型紙にして竹に貼れます。</p>
+      <div class="seg tabs" role="tablist" aria-label="何から作るか">
+        <button type="button" role="tab" id="tab-word" aria-controls="by-word" aria-selected="true">ことば</button>
+        <button type="button" role="tab" id="tab-photo" aria-controls="by-photo" aria-selected="false" tabindex="-1">写真・ロゴ</button>
+        <button type="button" role="tab" id="tab-text" aria-controls="by-text" aria-selected="false" tabindex="-1">文字</button>
+      </div>
+
+      <div id="by-word" role="tabpanel" aria-labelledby="tab-word">
+        <label for="motif">作りたい題材</label>
+        <textarea id="motif" rows="2" maxlength="300" placeholder="例：水面からはねる鯉。下に波をすこし"></textarea>
+        <div class="chips" id="ideas" role="group" aria-label="題材のアイデア"></div>
+      </div>
+
+      <div id="by-photo" role="tabpanel" aria-labelledby="tab-photo" hidden>
+        <input type="file" id="file" accept="image/*" class="hide">
+        <label for="file" class="drop" id="drop"><b>写真・ロゴを選ぶ</b><span>選ぶとすぐに形を写しとり、線・ふち・大小の穴の3案にします。背景が無地の画像ほど、きれいに写ります。</span></label>
+        <div id="photo" hidden>
+          <div class="pic" id="picbox"><img id="pic" alt="選んだ画像"><span id="crop" hidden></span></div>
+          <div class="row"><button type="button" id="cut" aria-pressed="false">使う範囲を囲む</button><button type="button" id="uncut" hidden>全体に戻す</button><label class="btn" for="file">別の画像</label></div>
+          <label for="depth">読みとる濃さ <output id="depthout" for="depth">ふつう</output></label>
+          <input type="range" id="depth" min="-2" max="2" step="0.25" value="0">
+          <label class="check"><input type="checkbox" id="invert">形と背景を入れかえる</label>
+        </div>
+      </div>
+
+      <div id="by-text" role="tabpanel" aria-labelledby="tab-text" hidden>
+        <label for="words">浮かび上がらせる文字</label>
+        <input type="text" id="words" maxlength="24" placeholder="例：寿、祭、竹あかり" autocomplete="off">
+        <p class="hint">書くとすぐに図案になります。1〜4文字がきれいです。空けたところで行が変わります。</p>
+        <div class="seg" role="radiogroup" aria-label="文字の向き">
+          <label><input type="radio" name="tall" value="1" checked>たて書き</label><label><input type="radio" name="tall" value="0">よこ書き</label>
+        </div>
+      </div>
+
+      <div class="seg levels" id="levels" role="radiogroup" aria-label="難易度"></div>
+
+      <div id="call">
+        <button type="button" class="main" id="go">図案を3つ考えてもらう</button>
+        <label class="check" id="deeprow"><input type="checkbox" id="deep">じっくり考える（時間とClaudeの利用枠を多めに使います）</label>
+      </div>
+      <p class="hint" id="callhint" role="status"></p>
+      <p class="alert" id="noai" role="status" hidden></p>
+    </section>
+
+    <section id="work">
+      <h2 id="workhead">いまの図案</h2>
+      <label for="title">作品名</label>
+      <input type="text" id="title" maxlength="24" autocomplete="off">
+      <p id="idea"></p>
+      <div class="count"><p><b id="total">0</b>穴<span id="cap"></span></p><ul id="drills" aria-label="ドリルの径ごとの穴の数"></ul></div>
+      <p class="hint" id="drillhint">径を押すと、型紙でその穴だけが濃く見えます。</p>
+      <p class="alert" id="warn" hidden></p>
+      <div class="row"><button type="button" class="main" id="pdf">型紙をPDFで保存</button><button type="button" id="keep">作品棚に入れる</button></div>
+      <p class="hint" id="printhint">A4に原寸で入ります。印刷は「実際のサイズ（100%）」を選び、紙の下にある線が5cmか、定規で確かめてから竹に貼ってください。</p>
+      <p class="alert" id="saved" role="status" hidden></p>
+    </section>
+
+    <section id="tune">
+      <h2>直す</h2>
+      <form id="askform">
+        <label for="wish">ことばで直してもらう</label>
+        <textarea id="wish" rows="2" maxlength="400" placeholder="例：尾びれをもっと大きく、泡は少なめに"></textarea>
+        <div class="chips" id="wishes" role="group" aria-label="直し方の例"></div>
+        <div class="row"><button type="submit" id="send">このとおりに直す</button><button type="button" id="polish">Claudeに見て仕上げてもらう</button><button type="button" id="another">この案だけ考え直す</button></div>
+      </form>
+      <fieldset id="knobs">
+        <legend class="hide">形と大きさ</legend>
+        <div class="field"><label for="size">図案の大きさ <output id="sizeout" for="size"></output></label><input type="range" id="size" min="40" max="100" step="1" value="100"></div>
+        <div class="field"><label for="dia">竹の直径 <output id="diaout" for="dia"></output></label><input type="range" id="dia" min="60" max="150" step="5" value="100"></div>
+        <p class="hint" id="wide"></p>
+        <div class="row"><button type="button" id="fit">正面から見える幅に収める</button></div>
+        <p class="cap" id="borecap">穴の大きさ</p>
+        <div class="seg" role="radiogroup" aria-labelledby="borecap">
+          <label><input type="radio" name="bore" value="0.75">小さめ</label><label><input type="radio" name="bore" value="1" checked>もとのまま</label><label><input type="radio" name="bore" value="1.3">大きめ</label>
+        </div>
+        <p class="cap" id="levelcap">この図案の難易度</p>
+        <div class="seg levels" id="levels2" role="radiogroup" aria-labelledby="levelcap"></div>
+        <p class="cap" id="lightcap">光の色</p>
+        <div class="seg" id="lights" role="radiogroup" aria-labelledby="lightcap"></div>
+        <p class="cap">穴をひとつずつ直す</p>
+        <p class="hint">型紙の穴を押すと、径を変える・動かす・消すができます。何もないところを押すと、穴を足せます。</p>
+        <div class="row"><button type="button" id="byhand">型紙で穴を直す</button></div>
+      </fieldset>
+      <div id="others">
+        <p class="cap">ほかの形で保存</p>
+        <div class="row"><button type="button" id="png">型紙の画像</button><button type="button" id="svg">型紙のSVG</button><button type="button" id="photoout">あかりの絵</button></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<section id="shelf">
+  <h2>作品棚</h2>
+  <p class="alert" id="shelfnote" role="status" hidden></p>
+  <div id="empty"><canvas width="220" height="330" aria-hidden="true"></canvas><p>まだ何もありません。気に入った図案は「作品棚に入れる」で残せます。次に開いたときも、続きから直せます。</p></div>
+  <ul id="items"></ul>
+</section>
+
+<p class="hide" id="say" role="status" aria-live="polite"></p>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
