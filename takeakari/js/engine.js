@@ -20,6 +20,7 @@ export const readCap = (o) => (Number.isFinite(o?.cap) ? Math.min(CAP_KEEP, Math
 
 export const MIN_GAP = 4;
 export const OLD_GAP = 3; // 前の版で作った作品の間隔。頼まれるまでは、この間隔のまま開く
+const WIDEST = 5; // 部品を残したまま間隔を広げるときの、いちばん広い倍率
 export const BIG = 8; // これ以上の径どうしが縦に並ぶときは、広めにあける
 /** 横に dx ずれた径 a と b の穴の、ふち同士に必要な間隔。any = 向きを問わず、縦に並ぶものとして扱う */
 export const apart = (dx, a, b, min = MIN_GAP, any = false) => (min >= 4 && a >= BIG && b >= BIG && (any || Math.abs(dx) < (a + b) / 4) ? min + 1 : min);
@@ -553,9 +554,59 @@ function placeScatter(board, part, index, lambda) {
 }
 
 const pointsOf = (part) => (Array.isArray(part.at) ? (Array.isArray(part.at[0]) ? part.at : [part.at]) : [[part.x, part.y]]);
-function placeHoles(board, part, index, take = Infinity) {
+/**
+ * 点で書いた文字などを、「画」(まっすぐか、ゆるく曲がる点の列)に分ける。
+ * 返すのは [{pts:[[x,y,d]…], join}]。join = 始まりがほかの画につながっていて、最初の点はそちらの画が持っている
+ */
+export function strokesOf(points) {
+  const P = points.filter(Array.isArray), n = P.length, far = (a, b) => hyp(a[0] - b[0], a[1] - b[1]);
+  if (n < 4) return P.map((p) => ({ pts: [p] }));
+  const near = P.map((p, i) => Math.min(...P.map((q, j) => (i === j ? Infinity : far(p, q))))).sort((a, b) => a - b), step = near[n >> 1] * 1.6;
+  const turn = (a, b, c) => { const u = Math.atan2(b[1] - a[1], b[0] - a[0]), v = Math.atan2(c[1] - b[1], c[0] - b[0]); return Math.abs(Math.atan2(Math.sin(v - u), Math.cos(v - u))); };
+  const out = [];
+  let run = [P[0]];
+  for (let i = 1; i <= n; i++) {
+    const p = P[i], a = run.at(-1), b = run.at(-2);
+    if (p && far(a, p) <= step && Math.abs((a[2] ?? 6) - (p[2] ?? 6)) <= 2 && (!b || turn(b, a, p) < 0.6)) { run.push(p); continue; }
+    out.push({ pts: run }); run = [p];
+  }
+  // 画の始まりが、ほかの画の点から続いているなら、そこからの間隔もそろえる
+  for (const s of out) {
+    const [a, b] = s.pts;
+    let best = null;
+    for (const o of out) if (o !== s) for (const q of o.pts) { const e = far(q, a); if (e <= step && (!best || e < best.e) && (!b || turn(q, a, b) < 0.6)) best = { e, q }; }
+    if (best && b) { s.from = best.q; s.join = true; }
+  }
+  for (const s of out) if (s.join) s.pts = [s.from, ...s.pts];
+  return out;
+}
+// 点の並びを、画の両端を残したまま、間隔を lambda 倍に広げて置き直す
+function thinned(part, lambda, min) {
+  part._strokes ||= strokesOf(pointsOf(part));
+  const out = [];
+  part._strokes.forEach(({ pts, join }, i) => {
+    const k = pts.length - 1;
+    if (k < 1) { out.push(pts[0]); return; }
+    const at = [0], big = Math.max(...pts.map((p) => snap(num(p[2], part._mm[0]))));
+    for (let j = 1; j <= k; j++) at.push(at[j - 1] + hyp(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]));
+    const need = (a, b) => { const u = snap(num(a[2], part._mm[0])), v = snap(num(b[2], part._mm[0])); return (u + v) / 2 + apart(a[0] - b[0], u, v, min) - 0.03; };
+    const fits = pts.every((p, j) => !j || at[j] - at[j - 1] >= need(pts[j - 1], p)) ? k : Math.floor(at[k] / (big + apart(pts[0][0] - pts[k][0], big, big, min)) + 0.02); // 最小間隔を守って入る数
+    const want = lambda > 1 ? Math.round(k / (lambda * (0.9 + 0.2 * ((i * 0.618) % 1)))) : k; // 同じ長さの画がいっせいに減らないよう、少しずつずらす
+    const m = clamp(Math.min(want, fits), 1, k);
+    if (m === k) { out.push(...(join ? pts.slice(1) : pts)); return; }
+    for (let j = join ? 1 : 0; j <= m; j++) {
+      const s = (at[k] * j) / m;
+      let q = 1;
+      while (q < k && at[q] < s) q++;
+      const t = clamp((s - at[q - 1]) / Math.max(1e-9, at[q] - at[q - 1]), 0, 1), a = pts[q - 1], b = pts[q];
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, (t < 0.5 ? a : b)[2]]);
+    }
+  });
+  return out;
+}
+function placeHoles(board, part, index, take = Infinity, lambda = 0) {
   let count = 0;
-  for (const p of pointsOf(part).slice(0, take)) {
+  for (const p of (lambda ? thinned(part, lambda, board.o.minGap) : pointsOf(part)).slice(0, take)) {
     if (!Array.isArray(p)) continue;
     let k = DRILLS.indexOf(snap(num(p[2], part._mm[0])));
     const low = Math.min(num(part.min, 2), DRILLS[k]); // 「大きい穴」で作る図案では、入らなくても min より小さくはしない
@@ -657,7 +708,7 @@ function run(list, opt, lambda, upto, extra = []) {
     else if (p.k === 'ring') n = placeRing(board, p, i, lam);
     else if (p.k === 'fill') n = placeFill(board, p, i, lam);
     else if (p.k === 'scatter') n = placeScatter(board, p, i, lam);
-    else if (p.k === 'hole') n = placeHoles(board, p, i, take);
+    else if (p.k === 'hole') n = placeHoles(board, p, i, take, opt.whole ? lam : 0);
     return n;
   };
   for (let i = 0; i < upto; i++) used.push(place(i, lambda));
@@ -670,11 +721,23 @@ function run(list, opt, lambda, upto, extra = []) {
  * opt: { W, H, cap, minGap, fixed:[{x,y,d}] 手で置いた穴, erase:[{x,y,r}] 手で消した場所 }
  * 上限を超えるときは、間隔を広げるか、後ろの部品(脇役)を省く。
  * 広げすぎると線が途切れて見えるので、「広げ具合」と「省く数」の釣り合いがいちばんよいところを選ぶ。
+ * opt.whole なら、部品は省かず、全体の間隔を広げて数を減らす。両端だけにしても入らないときだけ、ふつうの選び方に戻る。
  * 大きな部品がひとつ入らないために、その後ろまで全部消えて寂しくなるときは、残りを大事な順に、入るだけ足す。
  */
 export function layout(parts, opt) {
   const o = { minGap: MIN_GAP, cap: 180, ...opt };
   const list = prepare(parts), all = list.length;
+  if (o.whole) {
+    const done = (r, lam) => ({ holes: r.holes.map((h) => ({ x: Math.round(h.x * 100) / 100, y: Math.round(h.y * 100) / 100, d: h.d, part: h.part })), spread: lam, dropped: 0, used: r.used });
+    let r = run(list, o, 1, all), lo = 1, hi = WIDEST;
+    if (r.holes.length <= o.cap) return done(r, 1);
+    r = run(list, o, hi, all);
+    const kept = (q) => q.holes.length <= o.cap && q.used.every((n) => n > 0);
+    if (kept(r)) {
+      for (let k = 0; k < 10; k++) { const mid = Math.sqrt(lo * hi), q = run(list, o, mid, all); if (kept(q)) { hi = mid; if (q.holes.length >= r.holes.length) r = q; } else lo = mid; }
+      return done(r, hi);
+    }
+  }
   const lonely = (n) => Math.max(0, 0.7 - n / o.cap); // 上限の 7 割に、どれだけ足りないか
   let best = null;
   for (let upto = all; upto >= 1; upto--) {
@@ -740,6 +803,7 @@ export function check(holes, opt) {
 /**
  * 図案の形が、穴になっても残っているかを測る。
  * 主役(大事な順に、線の長さで全体の半分まで)の下絵のうち、そばに穴がある割合(0〜1)を返す。
+ * opt.all なら、主役だけでなく全部の部品で測る。
  * 輪郭が欠けたり、間があきすぎたりすると下がる。線どうしが近くてつぶれて見えることまでは分からない。
  */
 export const LEGIBLE = 0.8; // これを下回ると、何の絵か分からなくなる(実際の図案で確かめた値)
@@ -759,6 +823,6 @@ export function legible(parts, holes, opt = {}) {
   });
   const total = rows.reduce((a, r) => a + r.len, 0);
   let sum = 0, on = 0;
-  for (const r of rows) { if (sum >= total / 2) break; sum += r.len; on += r.on; }
+  for (const r of rows) { if (!opt.all && sum >= total / 2) break; sum += r.len; on += r.on; }
   return sum ? on / sum : 1;
 }

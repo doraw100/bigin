@@ -4,15 +4,15 @@
 // 大きさや難易度を変えて並べ直しても、直したところが残るようにする。
 // 配列は書きかえずに新しく作り直す。こうしておくと、元に戻すための控えが軽くてすむ。
 
-import { CAP_KEEP, MIN_GAP, OLD_GAP, readCap, layout, scaleParts, check, legible, LEGIBLE, CAP_MAX } from './engine.js';
+import { CAP_KEEP, MIN_GAP, OLD_GAP, readCap, layout, scaleParts, check, legible, LEGIBLE, CAP_MIN, CAP_MAX, CAP_STEP } from './engine.js';
 
 export const W = 200, H = 260; // 型紙の大きさ(mm)。A4 に、説明を添えて収まる
 const MARGIN = 4;
 const r1 = (v) => Math.round(v * 10) / 10, mid = (a, b) => (a + b) / 2, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-// cap = 穴の数の上限、gap = 穴のふち同士の最小間隔(mm)、hole = 作るときに選んだ穴の大きさ(small / mixed / large)
+// cap = 穴の数の上限、gap = 穴のふち同士の最小間隔(mm)、whole = 部品を省かず間隔を広げて数を減らすか、hole = 作るときに選んだ穴の大きさ(small / mixed / large)
 export const makeWork = ({ level, ...o }) => ({
-  title: '', idea: '', motif: '', dir: '', label: '', hole: 'mixed', gap: MIN_GAP, size: 100, bore: 1, center: false,
+  title: '', idea: '', motif: '', dir: '', label: '', hole: 'mixed', gap: MIN_GAP, whole: false, size: 100, bore: 1, center: false,
   parts: [], fixed: [], erase: [], holes: [], dropped: 0, state: 'ready', note: '', undo: [], redo: [], ...o, cap: readCap({ level, ...o }),
 });
 
@@ -41,23 +41,24 @@ const toDesign = (f, p) => ({ ...p, x: f.cx + (p.x - f.cx - f.dx) / f.s, y: f.cy
 /** 部品から穴を並べ直す */
 export function build(w) {
   const f = frame(w), same = f.s === 1 && f.bore === 1 && !f.dx && !f.dy;
-  const r = layout(same ? w.parts : scaleParts(w.parts, f), { W, H, cap: w.cap, minGap: w.gap, fixed: w.fixed.map((p) => toPaper(f, p)), erase: w.erase.map((p) => toPaper(f, p)) });
+  const r = layout(same ? w.parts : scaleParts(w.parts, f), { W, H, cap: w.cap, minGap: w.gap, whole: w.whole, fixed: w.fixed.map((p) => toPaper(f, p)), erase: w.erase.map((p) => toPaper(f, p)) });
   w.holes = r.holes; w.dropped = r.dropped;
   return w;
 }
+const clear = (w, all) => { const f = frame(w); return w.holes.length ? legible(scaleParts(w.parts, f), w.holes, { all, minGap: w.gap, erase: w.erase.map((p) => toPaper(f, p)) }) : 1; };
 /** 図案の形が、どれだけ残っているか(0〜1) */
 export function health(w) {
   if (w.wellFor === w.holes && w.wellParts === w.parts) return w.well;
-  const f = frame(w);
+  w.well = clear(w);
   w.wellFor = w.holes; w.wellParts = w.parts;
-  return (w.well = w.holes.length ? legible(scaleParts(w.parts, f), w.holes, { minGap: w.gap, erase: w.erase.map((p) => toPaper(f, p)) }) : 1);
+  return w.well;
 }
 export const broken = (w) => w.holes.length > 0 && w.fine !== w.holes && health(w) < LEGIBLE;
 /** 形がくずれた図案を直せる設定を、実際に並べて確かめてから返す。[{text, set}] を、変える量の少ない順に */
 export function remedies(w) {
   const top = sizeRange(w)[1], out = [];
-  const works = (set) => { const t = build({ ...w, ...set }); return !broken(t); };
-  const caps = [1.25, 1.5, 2, 3, 5].map((k) => Math.min(CAP_MAX, Math.ceil((w.cap * k) / 10) * 10)).filter((c, i, a) => c > w.cap && a.indexOf(c) === i);
+  const works = (set) => { const t = build({ ...w, ...set }); return !broken(t) && !(w.whole && t.dropped); };
+  const caps = (w.whole ? [fewest(w), CAP_MAX] : [1.25, 1.5, 2, 3, 5].map((k) => Math.min(CAP_MAX, Math.ceil((w.cap * k) / 10) * 10))).filter((c, i, a) => c > w.cap && a.indexOf(c) === i);
   const cap = caps.find((c) => works({ cap: c }));
   if (cap) out.push({ text: `穴の数を${cap}穴までにする`, set: { cap } });
   const size = [0.35, 0.7, 1].map((k) => Math.floor(w.size + (top - w.size) * k)).find((v) => v >= w.size + 5 && works({ size: v }));
@@ -65,6 +66,13 @@ export function remedies(w) {
   if (w.bore > 0.75) { const bore = [1, 0.75].find((b) => b < w.bore && works({ bore: b })); if (bore) out.push({ text: bore === 1 ? '穴の大きさをもとに戻す' : '穴を小さめにする', set: { bore } }); }
   if (!out.length && caps.length && top >= w.size + 5 && works({ cap: CAP_MAX, size: top })) out.push({ text: `図案を大きくして、${CAP_MAX}穴までにする`, set: { cap: CAP_MAX, size: top } });
   return out;
+}
+/** 部品を省かず、形も読めるまま、どこまで穴を減らせるか。減らせなければ、いまの数 */
+export function fewest(w) {
+  const all = build({ ...w, whole: true, cap: CAP_MAX }).holes.length;
+  let lo = Math.floor(CAP_MIN / CAP_STEP) - 1, hi = Math.ceil(all / CAP_STEP);
+  while (hi - lo > 1) { const m = (lo + hi) >> 1, t = build({ ...w, whole: true, cap: m * CAP_STEP }); if (!t.dropped && !broken(t) && clear(t, true) >= LEGIBLE) hi = m; else lo = m; }
+  return Math.max(CAP_MIN, hi * CAP_STEP);
 }
 /** 選べる大きさの範囲(%)。大きいほうは、紙からはみ出さないところまで */
 export function sizeRange(w) {
@@ -98,7 +106,7 @@ export const addHole = (w, x, y, d) => { const h = { x: r1(x), y: r1(y), d, part
 
 /* ---------- 元に戻す ---------- */
 
-const KEYS = ['title', 'idea', 'cap', 'gap', 'size', 'bore', 'center', 'parts', 'fixed', 'erase', 'holes', 'dropped'];
+const KEYS = ['title', 'idea', 'cap', 'gap', 'whole', 'size', 'bore', 'center', 'parts', 'fixed', 'erase', 'holes', 'dropped'];
 const shot = (w) => Object.fromEntries(KEYS.map((k) => [k, w[k]]));
 /** 変える前に呼ぶ */
 export function remember(w) { w.undo = [...w.undo, shot(w)].slice(-80); w.redo = []; }
@@ -106,7 +114,7 @@ export function undo(w) { const s = w.undo.at(-1); if (!s) return false; w.redo 
 export function redo(w) { const s = w.redo.at(-1); if (!s) return false; w.undo = [...w.undo, shot(w)]; w.redo = w.redo.slice(0, -1); Object.assign(w, s); return true; }
 
 /** 前の版の作品を、いまの広い間隔で並べ直す */
-export function widen(w) { w.gap = MIN_GAP; return build(w); }
+export function widen(w) { w.gap = MIN_GAP; w.whole = true; return build(w); }
 /** 棚から出した図案を使える形にする。穴の決まりに合わなければ、部品から並べ直す */
 export function revive(o) {
   const w = makeWork({ ...o, gap: o.gap === MIN_GAP ? MIN_GAP : OLD_GAP }); // 間隔の記録がないものは、前の版の作品

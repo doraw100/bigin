@@ -1,7 +1,7 @@
 // 画面のまとめ役。押されたことを図案(work.js)に伝え、舞台(scene.js / sheet.js)と操作欄を描き直す
 
 import { MIN_GAP, CAP_MIN, CAP_MAX, CAP_STEP, CAP_FIRST, check, tally } from './engine.js';
-import { W, H, makeWork, build, boxOf, fullBox, frontWidth, fitFront, sizeRange, changeHole, moveHole, removeHole, addHole, remember, undo, redo, revive, widen, health, broken, remedies } from './work.js';
+import { W, H, makeWork, build, boxOf, fullBox, frontWidth, fitFront, sizeRange, changeHole, moveHole, removeHole, addHole, remember, undo, redo, revive, widen, health, broken, remedies, fewest } from './work.js';
 import { Scene } from './scene.js';
 import { Sheet } from './sheet.js';
 import { LIGHTS, drawFlat, drawBamboo } from './glow.js';
@@ -58,7 +58,7 @@ function pop(id, by) {
   if (id === 'd-guide') paintCompare();
   if (FULL.includes(id)) { d.showModal(); return; }
   d.show();
-  document.body.dataset.sheet = id; fitSheet(); scrollTo(0, 0);
+  document.body.dataset.sheet = id; if (id === 'd-knobs') paintFewest(now()); fitSheet(); scrollTo(0, 0);
 }
 const fitSheet = () => { const d = document.querySelector('dialog[open]'); if (d) document.body.style.setProperty('--sheet', `${d.offsetHeight}px`); };
 for (const b of document.querySelectorAll('[data-open]')) b.addEventListener('click', () => pop(b.dataset.open, b));
@@ -206,8 +206,8 @@ function paintWork() {
   $('drillhint').hidden = !n;
   const bad = check(w.holes, { W, H, cap, minGap: w.gap }).length, hurt = !busy && broken(w), less = w.dropped && !busy && !hurt;
   $('warn').hidden = !(bad || less);
-  $('warn').textContent = bad ? '近すぎる穴か、多すぎる穴があります。「図案の大きさ」を動かすと並べ直します。' : `穴の数に収めるため、後ろの部品を${w.dropped}個省きました。図案を大きくするか、穴の数の上限を上げると戻ります。`;
-  paintHurt(w, busy);
+  $('warn').textContent = bad ? '近すぎる穴か、多すぎる穴があります。「図案の大きさ」を動かすと並べ直します。' : w.whole ? `${cap}穴では間隔を広げても全体が入らないため、後ろの部品を${w.dropped}個省きました。穴の数を増やすと戻ります。` : `穴の数に収めるため、後ろの部品を${w.dropped}個省きました。「大きさと穴」で穴の数を動かすと、省かずに間隔を広げて並べ直します。`;
+  paintHurt(w, busy); paintFewest(w);
   $('knobs').disabled = busy || !n;
   $('narrow').hidden = w.gap >= MIN_GAP;
   for (const id of ['pdf', 'png', 'svg', 'photoout', 'keep', 'saver', 'byhand', 'send', 'polish']) $(id).disabled = busy || !n;
@@ -226,6 +226,14 @@ function paintWork() {
   for (const r of document.getElementsByName('light')) r.checked = r.value === S.light;
   $('go').textContent = S.making ? '止める' : S.tab === 'photo' ? 'Claudeに描き起こしてもらう' : $('motif').value.trim() ? '図案を3つ考えてもらう' : 'おまかせで3つ考えてもらう';
   $('go').classList.toggle('main', !S.making);
+}
+/** 穴の数のバーの下に、どこまで減らせるかの目安を出す */
+function paintFewest(w) {
+  const key = [w.parts, w.size, w.bore, w.gap, w.center, w.fixed, w.erase], old = paintFewest.key;
+  if (document.body.dataset.sheet !== 'd-knobs' || w.ctl || !w.holes.length || old && key.every((v, i) => v === old[i])) return;
+  paintFewest.key = null; $('fewest').textContent = '減らすときは、部品を省かずに間隔を広げます。';
+  clearTimeout(paintFewest.timer);
+  paintFewest.timer = setTimeout(() => { if (w !== now() || w.ctl) return; paintFewest.key = key; const n = fewest(w); $('fewest').textContent = n < w.holes.length ? `減らすときは、部品を省かずに間隔を広げます。この図案の形が読めるのは、${n}穴くらいまでです。` : '減らすときは、部品を省かずに間隔を広げます。この図案は、いまより減らすと形が読みにくくなります。'; }, 400);
 }
 /** 形がくずれた図案では、そう伝えて、直る設定を提案する */
 function paintHurt(w, busy) {
@@ -378,7 +386,7 @@ $('wishes').replaceChildren(...WISHES.map((t) => el('button', { type: 'button', 
 const HOWS = { line: '線', edge: 'ふち', pack: '大小の穴' };
 /** AI を使わない案を並べる。つまみを動かしている間は同じ場所に入れかえ、手直しした案は「前の案」に残す。fresh = 別の画像になった */
 function lay(list, fresh) {
-  const set = list.map((o) => { const w = wanted(); return build(makeWork({ ...w, ...o, parts: o.dir === 'dot' && w.hole === 'large' ? o.parts : fitSizes(o.parts, w.hole) })); });
+  const set = list.map((o) => { const w = wanted(); return build(makeWork({ ...w, ...o, whole: true, parts: o.dir === 'dot' && w.hole === 'large' ? o.parts : fitSizes(o.parts, w.hole) })); });
   if (!set.some((w) => w.holes.length)) return false;
   const again = S.live === S.works && !S.works.some((w) => w.undo.length || w.sid), dir = fresh ? '' : now().dir;
   stopAll();
@@ -485,10 +493,10 @@ TABS.forEach((t, i) => {
 $('lights').append(...Object.entries(LIGHTS).map(([k, o]) => el('label', {}, el('input', { type: 'radio', name: 'light', value: k }), el('i', { style: o.hue ? 'background:conic-gradient(#f66,#fd6,#7e8,#6bf,#c7f,#f66)' : `background:rgb(${o.mid})` }), o.label)));
 
 $('lights').addEventListener('change', (e) => { S.light = e.target.value; paint(); });
-for (const r of document.getElementsByName('bore')) r.addEventListener('change', () => edit((w) => { w.bore = +r.value; build(w); }));
+for (const r of document.getElementsByName('bore')) r.addEventListener('change', () => edit((w) => { w.bore = +r.value; w.whole = true; build(w); }));
 { // つまみは、動かし始めの 1 回だけ控えをとる
   let sliding = false;
-  $('size').addEventListener('input', (e) => { const w = now(); if (w.ctl) return; if (!sliding) { remember(w); sliding = true; } w.size = +e.target.value; build(w); paint(); });
+  $('size').addEventListener('input', (e) => { const w = now(); if (w.ctl) return; if (!sliding) { remember(w); sliding = true; } w.size = +e.target.value; w.whole = true; build(w); paint(); });
   $('size').addEventListener('change', () => { sliding = false; });
 }
 { // 穴の数。並べ直しに時間がかかる図案でも、つまみは止まらないように、まとめて並べ直す
@@ -496,7 +504,7 @@ for (const r of document.getElementsByName('bore')) r.addEventListener('change',
   $('many2').addEventListener('input', (e) => {
     const w = now(); if (w.ctl) return;
     if (!sliding) { remember(w); sliding = true; }
-    w.cap = +e.target.value; $('many2out').textContent = `${w.cap}穴まで`;
+    w.cap = +e.target.value; w.whole = true; $('many2out').textContent = `${w.cap}穴まで`;
     timer ||= setTimeout(() => { timer = 0; build(w); paint(); }, 40);
   });
   $('many2').addEventListener('change', () => { sliding = false; });

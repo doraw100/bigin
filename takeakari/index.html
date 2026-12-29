@@ -149,7 +149,7 @@
     <p class="alert" id="hurt2" hidden></p>
     <div id="narrow" hidden><p class="hint">この作品は、前の狭い間隔（3mm以上）のままです。割れにくいように広げると、穴の数や形が少し変わります。</p><button type="button" id="widen">穴の間隔を広げる</button></div>
     <div class="field"><label for="size">図案の大きさ <output id="sizeout" for="size"></output></label><input type="range" id="size" min="40" max="100" step="1" value="100"></div>
-    <div class="field"><label for="many2">穴の数 <output id="many2out" for="many2"></output></label><input type="range" id="many2"></div>
+    <div class="field"><label for="many2">穴の数 <output id="many2out" for="many2"></output></label><input type="range" id="many2" aria-describedby="fewest"><p class="hint" id="fewest"></p></div>
     <p class="cap" id="borecap">穴の大きさ</p>
         <div class="seg" role="radiogroup" aria-labelledby="borecap">
           <label><input type="radio" name="bore" value="0.75">小さめ</label><label><input type="radio" name="bore" value="1" checked>もとのまま</label><label><input type="radio" name="bore" value="1.3">大きめ</label>
