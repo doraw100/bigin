@@ -1,7 +1,7 @@
 // 画面のまとめ役。押されたことを図案(work.js)に伝え、舞台(scene.js / sheet.js)と操作欄を描き直す
 
-import { CAP_MIN, CAP_MAX, CAP_STEP, CAP_FIRST, check, tally } from './engine.js';
-import { W, H, makeWork, build, boxOf, fullBox, frontWidth, fitFront, sizeRange, changeHole, moveHole, removeHole, addHole, remember, undo, redo, revive } from './work.js';
+import { MIN_GAP, CAP_MIN, CAP_MAX, CAP_STEP, CAP_FIRST, check, tally } from './engine.js';
+import { W, H, makeWork, build, boxOf, fullBox, frontWidth, fitFront, sizeRange, changeHole, moveHole, removeHole, addHole, remember, undo, redo, revive, widen } from './work.js';
 import { Scene } from './scene.js';
 import { Sheet } from './sheet.js';
 import { LIGHTS, drawFlat, drawBamboo } from './glow.js';
@@ -21,7 +21,8 @@ const el = (name, at = {}, ...kids) => { // 文字はすべて文字として入
   e.append(...kids);
   return e;
 };
-const say = (t) => { $('say').textContent = ''; setTimeout(() => { $('say').textContent = t; }, 60); }; // 読み上げ用
+const toast = (t) => { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { $('toast').hidden = true; }, 2600); };
+const say = (t) => { toast(t); $('say').textContent = ''; setTimeout(() => { $('say').textContent = t; }, 60); }; // 短い知らせ。画面の下にしばらく出し、読み上げもする
 const inClaude = !!window.claude?.use;
 
 // 画面の状態。works = いま並んでいる案、prev = ひとつ前に並んでいた案
@@ -32,21 +33,24 @@ const wanted = () => ({ cap: +$('many').value, hole: document.querySelector('[na
 
 /* ---------- 画面の切りかえとポップアップ ---------- */
 
-const PAGES = ['make', 'work', 'shelf'];
+const PAGES = ['home', 'make', 'work', 'shelf'];
 /** 画面を切りかえる。戻るボタンでも前の画面に戻れるように、履歴に残す */
 function go(page, keep = true) {
   shut();
   if (document.body.dataset.page === page) { scrollTo(0, 0); return; }
   document.body.dataset.page = page;
+  scene.sway = page === 'home'; scene.phase = 0;
+  if (page === 'home' && !S.show) pickShow();
+  if (page === 'work' && keep) faceFront();
   for (const b of document.querySelectorAll('[data-go]')) if (b.dataset.go === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   if (keep) try { history.pushState({ page }, ''); } catch { /* 履歴が使えない画面では、切りかえだけ */ }
   scrollTo(0, 0); scene.dirty = true; scene.wake(); paint();
 }
-addEventListener('popstate', (e) => go(PAGES.includes(e.state?.page) ? e.state.page : 'make', false));
+addEventListener('popstate', (e) => go(PAGES.includes(e.state?.page) ? e.state.page : 'home', false));
 for (const b of document.querySelectorAll('[data-go]')) b.addEventListener('click', () => go(b.dataset.go));
 
 let opener = null; // ポップアップを開いたボタン
-const FULL = ['d-guide', 'd-save']; // うしろを暗くするもの。ほかは、竹を見ながら使う
+const FULL = ['d-guide', 'd-save', 'd-keep']; // うしろを暗くするもの。ほかは、竹を見ながら使う
 function shut() { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); }
 function pop(id, by) {
   shut();
@@ -88,7 +92,7 @@ let turned = false; // 一度でも回したか(回し方の案内を消す)
     x = e.clientX; t = e.timeStamp;
     turned ||= Math.abs(scene.turn) > 0.2;
   };
-  const end = (e) => { scene.drag = false; if (e.timeStamp - t > 90) scene.vel = 0; for (const [k, f] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) box.removeEventListener(k, f); scene.wake(); };
+  const end = (e) => { scene.drag = false; scene.rest = 3; if (e.timeStamp - t > 90) scene.vel = 0; for (const [k, f] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) box.removeEventListener(k, f); scene.wake(); };
   box.addEventListener('pointerdown', (e) => {
     if (e.button) return;
     x = e.clientX; t = e.timeStamp; scene.drag = true; scene.aim = null; scene.vel = 0;
@@ -107,8 +111,10 @@ const paint = () => { queued ||= requestAnimationFrame(() => { queued = 0; if (!
 
 // 写真や文字から作っている間は、スマホの「つくる」画面にも 3 案の小さな絵を出す
 function paintLive() { const live = S.tab !== 'word' && S.live === S.works; document.body.toggleAttribute('data-live', live); $('look').hidden = !live; }
+const DARK = { title: '', holes: [], undo: [], redo: [] }; // 作品棚を開くまでの、まだ灯っていない竹
 function paintStage() {
-  const w = now(), light = S.view === 'light', o = scene.o;
+  const home = document.body.dataset.page === 'home', w = home ? S.show || DARK : now(), light = home || S.view === 'light', o = scene.o, dia = home && S.show ? S.show.dia : S.dia, glow = home && S.show ? S.show.light : S.light;
+  if (home) paintHero();
   $('lampbox').hidden = !light; $('mat').hidden = light;
   $('see-light').setAttribute('aria-pressed', light); $('see-sheet').setAttribute('aria-pressed', !light);
   $('front').hidden = !light;
@@ -117,17 +123,42 @@ function paintStage() {
   $('undo').disabled = !w.undo.length || !!w.ctl; $('redo').disabled = !w.redo.length || !!w.ctl;
   $('zoom').textContent = sheet.zoom > 1 ? '全体' : '拡大';
   $('name').textContent = light ? w.title : ''; $('name').style.setProperty('--n', Math.max(5, [...w.title].length));
-  if (o.holes !== w.holes || o.dia !== S.dia || o.light !== S.light) {
+  if (o.holes !== w.holes || o.dia !== dia || o.light !== glow) {
     if (shown !== w) scene.relight();
     scene.instant = shown === w && w.state !== 'drawing'; // 案を切りかえたときと Claude が描いている間だけ、ひとつずつ灯す
-    scene.set({ holes: w.holes, W, H, dia: S.dia, light: S.light });
+    scene.set({ holes: w.holes, W, H, dia, light: glow });
     scene.instant = false;
   }
   if (shown !== w) sheet.sel = null;
-  if (!light) sheet.show({ holes: w.holes, W, H, cap: w.cap }); else if (sheet.sel) sheet.pick(null);
+  if (!light) sheet.show({ holes: w.holes, W, H, cap: w.cap, gap: w.gap }); else if (sheet.sel) sheet.pick(null);
   $('lampbox').setAttribute('aria-label', `竹あかりの立体の絵。${w.title || '図案'}、穴は${w.holes.length}個。左右の矢印キーで回せます`);
   shown = w;
 }
+
+/* ---------- ホーム：作品棚から選んだ一点を灯す ---------- */
+
+let deck = []; // これから見せる作品の順番(混ぜたもの)
+const shows = () => (stock.length ? stock.map((o) => ({ ...o, from: 'shelf' })) : SHOWN.map((w, i) => ({ ...w, dia: 100, light: 'candle', from: 'sample', i })));
+/** 次に見せる一点を選ぶ。ひと回りするまで、同じ作品は出さない */
+function pickShow() {
+  if (!stocked) return; // 作品棚を読んでいる間は、灯さずに待つ
+  if (!deck.length) deck = shows().map((o) => [Math.random(), o]).sort((a, b) => a[0] - b[0]).map((p) => p[1]).filter((o, i, a) => a.length < 2 || i || o.id !== S.show?.id || o.i !== S.show?.i);
+  const o = deck.shift();
+  S.show = o ? { ...o, undo: [], redo: [] } : null; paint();
+}
+function paintHero() {
+  const o = S.show;
+  $('heroline').textContent = !o ? '作品棚を開いています' : o.from === 'work' ? `いまの図案「${o.title || '無題'}」・${o.holes.length}穴` : `${o.from === 'shelf' ? '作品棚から' : '見本から'}「${o.title}」・${o.holes.length}穴`;
+  $('heroopen').hidden = !o; $('heroopen').textContent = o?.from === 'work' ? '図案の画面へ戻る' : 'この図案を開く';
+  $('heronext').hidden = !o || shows().length < 2;
+}
+$('heronext').addEventListener('click', () => { faceFront(); scene.phase = 0; pickShow(); });
+$('heroopen').addEventListener('click', () => {
+  const o = S.show;
+  if (o.from === 'shelf') openWork(o);
+  else if (o.from === 'sample' && !S.works[o.i]?.sample) { replaceWorks(SHOWN.map((w) => ({ ...w, undo: [], redo: [] }))); S.cur = o.i; go('work'); } else { if (o.from === 'sample') S.cur = o.i; go('work'); }
+});
+$('gaze').addEventListener('click', () => { S.show = { ...now(), dia: S.dia, light: S.light, from: 'work' }; deck = []; S.view = 'light'; go('home'); });
 
 const thumbs = new WeakMap(); // 小さな絵は、穴が変わったときだけ描き直す
 const WAITING = [-1, 0, 1].map((i) => ({ x: W / 2 + i * 26, y: H / 2, d: 10 })), NONE = []; // まだ穴のない案は、3 つの点で「考え中」を表す。届かなかった案は空のまま
@@ -159,6 +190,7 @@ function paintNote() {
   $('notetime').textContent = busy ? `${Math.floor((performance.now() - w.t0) / 1000)}秒` : '';
   $('stop').hidden = !busy; $('again').hidden = busy || w.state !== 'error' || !w.again; $('hush').hidden = busy || w.state === 'error';
   const any = S.works.some((o) => o.ctl);
+  document.querySelector('nav [data-go=work]').classList.toggle('busy', any);
   if (any && !clock) clock = setInterval(paintNote, 1000); else if (!any && clock) { clearInterval(clock); clock = 0; }
 }
 
@@ -172,10 +204,11 @@ function paintWork() {
   if (sheet.only && !list.some((t) => t.d === sheet.only)) sheet.only = 0;
   $('drills').replaceChildren(...list.map(({ d, n: m }) => el('li', {}, el('button', { type: 'button', style: `--c:${COLORS[d]};--d:${d}`, 'aria-pressed': String(sheet.only === d), 'aria-label': `${d}mmの穴が${m}個`, onclick: () => only(d) }, el('i'), el('span', {}, `${d}mm`), el('b', {}, m)))));
   $('drillhint').hidden = !n;
-  const bad = check(w.holes, { W, H, cap }).length, less = w.dropped && !busy;
+  const bad = check(w.holes, { W, H, cap, minGap: w.gap }).length, less = w.dropped && !busy;
   $('warn').hidden = !(bad || less);
   $('warn').textContent = bad ? '近すぎる穴か、多すぎる穴があります。「図案の大きさ」を動かすと並べ直します。' : `穴の数に収めるため、後ろの部品を${w.dropped}個省きました。図案を大きくするか、穴の数の上限を上げると戻ります。`;
   $('knobs').disabled = busy || !n;
+  $('narrow').hidden = w.gap >= MIN_GAP;
   for (const id of ['pdf', 'png', 'svg', 'photoout', 'keep', 'saver', 'byhand', 'send', 'polish']) $(id).disabled = busy || !n;
   $('another').hidden = !w.again || w.state === 'error'; $('another').disabled = busy;
   const same = w.sid && w.kept === w.holes && w.keptTitle === w.title;
@@ -398,9 +431,9 @@ async function letters() {
   if (id !== texting) return;
   const list = [], trace = (weight, how) => { const m = maskOf(textImage(t, { font: `${weight} $ ${sans}`, tall })); return m.box ? traceParts(m, how, { W, H, cap }) : []; };
   const d = dot.length ? dotText(t, { W, H, tall }) : { need: 1e9 };
-  if (d.need <= cap) list.push({ dir: 'dot', label: '点', parts: d.parts });
+  if (d.need <= cap && d.pitch >= MIN_GAP + 2) list.push({ dir: 'dot', label: '点', parts: d.parts });
   list.push({ dir: 'line', label: '線', parts: trace(500, 'line') }, { dir: 'edge', label: 'ふち', parts: trace(900, 'edge') });
-  if (d.need > cap) list.push({ dir: 'pack', label: '大小の穴', parts: trace(900, 'pack') });
+  if (!list.some((o) => o.dir === 'dot')) list.push({ dir: 'pack', label: '大小の穴', parts: trace(900, 'pack') });
   lay(list.map((o) => ({ ...o, title: t.replace(/\s+/g, ' ').slice(0, 24) })));
 }
 $('words').addEventListener('input', () => { clearTimeout(letters.timer); letters.timer = setTimeout(letters, 250); });
@@ -454,6 +487,7 @@ const reshape = () => { clearTimeout(reshape.timer); reshape.timer = setTimeout(
 $('many').addEventListener('input', () => { turn = 0; paintGuide(); reshape(); });
 $('guide').addEventListener('change', () => { turn = 0; paintIdeas(); reshape(); });
 $('look').addEventListener('click', () => go('work'));
+$('widen').addEventListener('click', () => { edit(widen); say('穴の間隔を広げました'); });
 $('dia').addEventListener('input', (e) => { S.dia = +e.target.value; paint(); });
 $('fit').addEventListener('click', () => edit((w) => fitFront(w, S.dia)));
 {
@@ -494,17 +528,22 @@ if (inClaude) window.claude.use('downloads').catch(() => null).then((d) => { if 
 /* ---------- 作品棚 ---------- */
 
 let shelf = null;
+let stock = [], stocked = false; // 作品棚の中身と、読み終えたか
+const SHOWN = SAMPLES.map((s) => build(makeWork({ ...s, label: s.title, sample: true })));
+const ready = () => { if (stocked) return; stocked = true; if (document.body.dataset.page === 'home' && !S.show) pickShow(); };
 const cards = new Map();
 drawBamboo($('empty').firstChild, { holes: [], W: 140, H: 180, dia: 90, power: 0.12 });
-async function keep() {
-  const w = now(), id = w.sid || Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+async function keep(copy) {
+  const w = now(), id = (!copy && w.sid) || Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   if (!shelf) { told('作品棚を開いているところです。少し待ってから、もう一度押してください。', 'keep'); return; }
   $('keep').disabled = true;
   try { await shelf.put(id, { ...w, dia: S.dia, light: S.light }); Object.assign(w, { sid: id, kept: w.holes, keptTitle: w.title }); told(''); say('作品棚に入れました'); }
   catch (e) { console.warn(e); told('作品棚に入れられませんでした。通信を確かめて、もう一度押してください。', 'keep'); }
   paint();
 }
-$('keep').addEventListener('click', keep);
+$('keep').addEventListener('click', () => (now().sid ? pop('d-keep', $('keep')) : keep()));
+$('keepcopy').addEventListener('click', () => { shut(); keep(true); });
+$('keepover').addEventListener('click', () => { shut(); keep(); });
 const shelfNote = (t) => { $('shelfnote').textContent = t; $('shelfnote').hidden = !t; };
 function openWork(o) {
   const w = revive({ ...o, label: o.title, state: 'ready' });
@@ -513,6 +552,7 @@ function openWork(o) {
   S.view = 'light'; faceFront(); paint(); toStage();
 }
 function paintShelf(list) {
+  stock = list.filter((o) => o.holes.length); deck = deck.filter((o) => o.from !== 'shelf' || stock.some((q) => q.id === o.id)); ready();
   $('empty').hidden = !!list.length;
   for (const [id, c] of cards) if (!list.some((o) => o.id === id)) { c.li.remove(); cards.delete(id); }
   list.forEach((o, i) => {
@@ -540,7 +580,7 @@ function paintShelf(list) {
 
 /* ---------- はじまり ---------- */
 
-const plain = (w) => { const { ctl, again, undo: u, redo: r, box, boxFor, kept, keptTitle, state, note, wait, t0, stopped, ...o } = w; return { ...o, clean: kept === w.holes }; };
+const plain = (w) => { const { ctl, again, undo: u, redo: r, box, boxFor, boxGap, kept, keptTitle, state, note, wait, t0, stopped, ...o } = w; return { ...o, clean: kept === w.holes }; };
 function start(d) {
   for (const id of ['motif', 'words', 'wish']) if (typeof d[id] === 'string') $(id).value = d[id];
   if (Number.isFinite(d.cap)) $('many').value = d.cap;
@@ -549,14 +589,15 @@ function start(d) {
   if (LIGHTS[d.light]) S.light = d.light;
   if (d.dia >= 60 && d.dia <= 150) S.dia = d.dia;
   const old = Array.isArray(d.works) ? d.works.filter((w) => w?.holes?.length).map((o) => { const w = revive(o); if (o.clean) Object.assign(w, { kept: w.holes, keptTitle: w.title }); return w; }) : [];
-  S.works = old.length ? old : SAMPLES.map((s) => build(makeWork({ ...s, label: s.title, sample: true })));
+  S.works = old.length ? old : SHOWN.map((w) => ({ ...w }));
   S.cur = Math.min(d.cur | 0, S.works.length - 1);
   tab(TABS.includes(d.tab) ? d.tab : 'word');
-  go(PAGES.includes(d.page) ? d.page : 'make', false);
+  go(PAGES.includes(d.page) ? d.page : 'home', false);
+  setTimeout(ready, 3500); // 作品棚が遅いときは、見本を灯す
   if (!inClaude) noClaude();
-  if (!scene.still) { scene.turn = -0.75; scene.face(0); }
+  if (!scene.still) scene.turn = -0.75;
   scene.start(); paint();
-  openShelf((list) => { shelfNote(''); paintShelf(list); }, shelfNote).then((s) => { shelf = s; }, (e) => { console.warn(e); shelfNote('作品棚を開けませんでした。ページを開き直してください。'); });
+  openShelf((list) => { shelfNote(''); paintShelf(list); }, shelfNote).then((s) => { shelf = s; }, (e) => { console.warn(e); ready(); shelfNote('作品棚を開けませんでした。ページを開き直してください。'); });
   document.fonts?.ready.then(paint);
 }
 new IntersectionObserver(([e]) => (e.isIntersecting ? scene.start() : scene.stop())).observe($('view'));

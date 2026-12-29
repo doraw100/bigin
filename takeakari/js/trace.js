@@ -7,7 +7,7 @@
 //        pack    … 太いところは大きな穴、細いところは小さな穴で埋める(影絵向き)
 // 計算は {data,width,height}(RGBA)だけで行うので、Node でもブラウザでも動く。
 
-import { DRILLS, MIN_GAP, snap } from './engine.js';
+import { DRILLS, MIN_GAP, BIG, snap, apart, idealGap } from './engine.js';
 
 const hyp = Math.hypot;
 const LIN = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
@@ -267,7 +267,7 @@ function outlines({ m, w, h }) {
 }
 
 // 線の長さと穴の大きさから、穴の数を見積もる(engine の理想の間隔と同じ式)
-const count = (list) => list.reduce((s, o) => { const d = Array.isArray(o.mm) ? o.mm.reduce((a, b) => a + b) / o.mm.length : o.mm; return s + o.l / (1.25 * d + 2.6) + 1; }, 0);
+const count = (list) => list.reduce((s, o) => { const d = Array.isArray(o.mm) ? o.mm.reduce((a, b) => a + b) / o.mm.length : o.mm; return s + o.l / (d + idealGap(d)) + 1; }, 0);
 // 大きい穴から順に試し、上限に見合う細かさを選ぶ。穴が少なすぎると形が読めないため(goal=目標の穴の数)
 function finest(make, goal) { let o; for (const f of [1, 0.8, 0.64, 0.5, 0.4]) { o = make(f); if (count(o) >= goal) break; } return o; }
 const R1 = (v) => Math.round(v * 10) / 10;
@@ -336,8 +336,8 @@ export function traceParts(mask, how, { W, H, cap, pad = 14, size = 1 }) {
       if (dr < least && !(d * 2 >= least)) continue;
       if (dr < least) dr = least;
       let ok = x > dr / 2 + 3 && y > dr / 2 + 3 && x < W - dr / 2 - 3 && y < H - dr / 2 - 3;
-      const gx = Math.floor(x / C), gy = Math.floor(y / C), n = Math.ceil((dr / 2 + 7.5 + gap) / C);
-      for (let i = gx - n; ok && i <= gx + n; i++) for (let j = gy - n; ok && j <= gy + n; j++) for (const o of cell.get(i * 999 + j) || []) if (hyp(o[0] - x, o[1] - y) < (o[2] + dr) / 2 + gap) { ok = false; break; }
+      const gx = Math.floor(x / C), gy = Math.floor(y / C), n = Math.ceil((dr / 2 + 8.5 + gap) / C);
+      for (let i = gx - n; ok && i <= gx + n; i++) for (let j = gy - n; ok && j <= gy + n; j++) for (const o of cell.get(i * 999 + j) || []) if (hyp(o[0] - x, o[1] - y) < (o[2] + dr) / 2 + Math.max(gap, apart(o[0] - x, o[2], dr) + 0.1)) { ok = false; break; }
       if (!ok) continue;
       const o = [R1(x), R1(y), dr];
       out.push(o);
@@ -348,7 +348,7 @@ export function traceParts(mask, how, { W, H, cap, pad = 14, size = 1 }) {
     return out;
   };
   let got = null;
-  for (const [gap, least] of [[MIN_GAP + 0.2, 2], [3.8, 2], [3.4, 4], [4.4, 4], [5.4, 4], [6.6, 4], [5, 6], [7, 6], [9, 6], [12, 6], [16, 6], [24, 6], [40, 6]]) { got = fill(gap, least); if (got.length <= cap) break; }
+  for (const [gap, least] of [[MIN_GAP + 0.2, 2], [4.8, 2], [4.4, 4], [5.4, 4], [6.6, 4], [5, 6], [7, 6], [9, 6], [12, 6], [16, 6], [24, 6], [40, 6]]) { got = fill(gap, least); if (got.length <= cap) break; }
   return [{ k: 'hole', name: '面', at: got.slice(0, cap) }];
 }
 
@@ -448,7 +448,7 @@ export function dotText(text, { W, H, tall = true }) {
     const m = Math.ceil(all.length / n), p = plan(Array.from({ length: n }, (_, i) => all.slice(i * m, (i + 1) * m)).filter((r) => r.length));
     if (best.pitch < MIN_GAP + 2 && p.pitch > best.pitch) best = p;
   }
-  const { rows, along, across, pitch } = best, d = snap(Math.max(2, Math.min(10, pitch - MIN_GAP) - 0.99)), parts = [];
+  const { rows, along, across, pitch } = best, parts = [], d = DRILLS.findLast((v) => v <= 10 && pitch - v >= MIN_GAP + (v >= BIG ? 1 : 0)) ?? 2;
   let a = -(across - 1) / 2;
   for (const r of rows) {
     const m = wide(r);

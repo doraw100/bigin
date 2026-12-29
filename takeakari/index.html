@@ -12,7 +12,7 @@
 </head>
 <body>
 <claude-header>
-  <nav aria-label="画面の切りかえ"><button type="button" data-go="make">つくる</button><button type="button" data-go="work">図案</button><button type="button" data-go="shelf">作品棚</button></nav>
+  <nav aria-label="画面の切りかえ"><button type="button" data-go="home">ホーム</button><button type="button" data-go="make">つくる</button><button type="button" data-go="work">図案</button><button type="button" data-go="shelf">作品棚</button></nav>
 </claude-header>
 
 <main>
@@ -31,6 +31,12 @@
         <button type="button" id="zoom">拡大</button>
       </div>
       <p class="tip" id="tip"></p>
+      <button type="button" id="gaze">大きく眺める</button>
+      <div class="hero">
+        <p class="brand">竹あかり型紙工房</p>
+        <p class="hint" id="heroline"></p>
+        <div class="row"><button type="button" class="main" data-go="make">図案をつくる</button><button type="button" id="heroopen">この図案を開く</button><button type="button" id="heronext">ほかの作品を灯す</button></div>
+      </div>
       <div class="note" id="note" hidden>
         <p><span id="notetext"></span> <span id="notetime"></span></p>
         <button type="button" id="stop">止める</button><button type="button" id="again">もう一度</button><button type="button" id="hush">閉じる</button>
@@ -139,6 +145,7 @@
   <header><h2 id="d-knobs-t">大きさと穴</h2><button type="button" class="shut">閉じる</button></header>
   <fieldset id="knobs">
     <legend class="hide">大きさと穴</legend>
+    <div id="narrow" hidden><p class="hint">この作品は、前の狭い間隔（3mm以上）のままです。割れにくいように広げると、穴の数や形が少し変わります。</p><button type="button" id="widen">穴の間隔を広げる</button></div>
     <div class="field"><label for="size">図案の大きさ <output id="sizeout" for="size"></output></label><input type="range" id="size" min="40" max="100" step="1" value="100"></div>
     <div class="field"><label for="many2">穴の数 <output id="many2out" for="many2"></output></label><input type="range" id="many2"></div>
     <p class="cap" id="borecap">穴の大きさ</p>
@@ -166,6 +173,13 @@
   <p class="alert" id="saved" role="status" hidden></p>
 </dialog>
 
+<dialog id="d-keep" aria-labelledby="d-keep-t">
+  <header><h2 id="d-keep-t">作品棚に入れる</h2><button type="button" class="shut">閉じる</button></header>
+  <p>この図案は、作品棚から開いて直したものです。</p>
+  <div class="row"><button type="button" class="main" id="keepcopy">別の作品として入れる</button><button type="button" id="keepover">元の作品に上書きする</button></div>
+</dialog>
+
+<p id="toast" aria-hidden="true" hidden></p>
 <p class="hide" id="say" role="status" aria-live="polite"></p>
 <script type="module" src="js/app.js"></script>
 </body>

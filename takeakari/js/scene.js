@@ -311,12 +311,14 @@ export class Scene {
     this.raf = 0;
     if (!this.on) return;
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0.016;
-    const busy = Math.abs(this.vel) > 0.001 || this.aim != null || Math.abs(this.goal - this.power) > 0.004 || (!this.still && this.time < this.lit);
+    const swing = this.sway && !this.still && !this.drag && this.aim == null && Math.abs(this.vel) < 0.02;
+    const busy = swing || Math.abs(this.vel) > 0.001 || this.aim != null || Math.abs(this.goal - this.power) > 0.004 || (!this.still && this.time < this.lit);
     const lively = busy || (!this.still && LIGHTS[this.o.light]?.flicker);
     if (this.last && now - this.last < (busy ? 15 : 44) && !this.drag) { this.raf = requestAnimationFrame(this.tick); return; } // 炎のゆらぎだけなら、毎秒 20 枚ほどで十分
     this.last = now; this.time += dt;
     this.power += (this.goal - this.power) * Math.min(1, dt * (this.still ? 99 : 2.6));
     if (this.aim != null) { this.turn += (this.aim - this.turn) * Math.min(1, dt * 3.2); if (Math.abs(this.aim - this.turn) < 0.002) { this.turn = this.aim; this.aim = null; } }
+    else if (swing) { this.rest = Math.max(0, (this.rest || 0) - dt); if (!this.rest) { this.phase = (this.phase || 0) + dt * 0.45; this.turn += (Math.sin(this.phase) * 0.95 - this.turn) * Math.min(1, dt * 0.9); } } // 眺める画面では、ゆっくり左右に揺らす
     else if (!this.drag) { this.turn += this.vel * dt; this.vel *= Math.pow(0.05, dt); if (Math.abs(this.vel) <= 0.001) this.vel = 0; }
     if (this.fit() && !this.lost && (lively || this.dirty || this.drag)) {
       this.dirty = false;

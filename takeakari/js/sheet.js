@@ -1,6 +1,6 @@
 // 型紙の表示と、手での直し(穴の径を変える・動かす・消す・足す)
 
-import { DRILLS, MIN_GAP, EDGE } from './engine.js';
+import { DRILLS, MIN_GAP, EDGE, apart } from './engine.js';
 import { COLORS } from './pdf.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -25,12 +25,11 @@ export class Sheet {
   mm(e) { const r = this.svg.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * this.W, ((e.clientY - r.top) / r.height) * this.H, this.W / r.width]; }
   /** (x,y) に置ける径の一覧。skip = 自分自身の番号 */
   fits(x, y, skip = -1) {
-    let room = Math.min(x, y, this.W - x, this.H - y) * 2 - EDGE * 2;
-    this.holes.forEach((h, i) => { if (i !== skip) room = Math.min(room, (hyp(h.x - x, h.y - y) - h.d / 2 - MIN_GAP) * 2); });
-    return DRILLS.filter((d) => d <= room + 0.02);
+    const room = Math.min(x, y, this.W - x, this.H - y) * 2 - EDGE * 2;
+    return DRILLS.filter((d) => d <= room + 0.02 && this.holes.every((h, i) => i === skip || hyp(h.x - x, h.y - y) - (h.d + d) / 2 >= apart(h.x - x, h.d, d, this.gap) - 0.01));
   }
-  show({ holes, W, H, cap }) {
-    Object.assign(this, { holes, W, H, cap });
+  show({ holes, W, H, cap, gap = MIN_GAP }) {
+    Object.assign(this, { holes, W, H, cap, gap });
     if (this.sel && this.sel.i >= holes.length) this.sel = null;
     this.svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     this.paper.style.setProperty('--ratio', W / H);

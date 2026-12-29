@@ -4,7 +4,7 @@
 // ここを通った穴は、必ず次の決まりを守る。
 //   1. 穴の径は DRILLS の 8 種類だけ
 //   2. 穴の数は上限(cap)以下
-//   3. 穴のふち同士は最小間隔(minGap)以上あける(近すぎると竹が割れるため)
+//   3. 穴のふち同士は最小間隔(minGap)以上あける。大きい穴が縦に並ぶところは、さらに 1mm 広げる(竹は縦に裂けやすいため)
 //   4. 型紙の範囲からはみ出さない
 //
 // 座標はすべて mm。左上が (0,0)、右が +x、下が +y。
@@ -18,7 +18,11 @@ const OLD = { easy: 60, normal: 120, hard: 180 };
 /** 作品や保存データから、穴の数の上限を読む */
 export const readCap = (o) => (Number.isFinite(o?.cap) ? Math.min(CAP_KEEP, Math.max(10, Math.round(o.cap))) : Object.hasOwn(OLD, o?.level) ? OLD[o.level] : CAP_FIRST);
 
-export const MIN_GAP = 3;
+export const MIN_GAP = 4;
+export const OLD_GAP = 3; // 前の版で作った作品の間隔。頼まれるまでは、この間隔のまま開く
+export const BIG = 8; // これ以上の径どうしが縦に並ぶときは、広めにあける
+/** 横に dx ずれた径 a と b の穴の、ふち同士に必要な間隔。any = 向きを問わず、縦に並ぶものとして扱う */
+export const apart = (dx, a, b, min = MIN_GAP, any = false) => (min >= 4 && a >= BIG && b >= BIG && (any || Math.abs(dx) < (a + b) / 4) ? min + 1 : min);
 export const EDGE = 2; // 型紙のふちと穴のふちの最小距離
 
 const STEP = 0.25; // 線を何 mm きざみで調べるか
@@ -37,7 +41,7 @@ export function snap(mm) {
 }
 
 // 穴の大きさに合った、見た目のよい間隔(ふちからふちまで)
-const idealGap = (d) => 2.6 + 0.25 * d;
+export const idealGap = (d, min = MIN_GAP) => Math.max(2.6 + 0.25 * d, min + 0.1);
 
 /* ---------- SVG パスの読み取り ---------- */
 
@@ -272,7 +276,7 @@ function transforms(part) {
 
 const CELL = 16;
 class Bucket {
-  constructor() { this.m = new Map(); }
+  constructor(min, any) { this.m = new Map(); this.min = min; this.any = any; }
   add(h) {
     const k = Math.floor(h.x / CELL) * 4096 + Math.floor(h.y / CELL);
     const a = this.m.get(k);
@@ -280,17 +284,17 @@ class Bucket {
   }
   // (x,y) に直径 d の穴を置いたとき、ふち同士の間隔が gap 未満になる相手がいるか
   hits(x, y, d, gap) {
-    const span = Math.ceil((d / 2 + 7.5 + gap) / CELL), cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+    const span = Math.ceil((d / 2 + 8.5 + gap) / CELL), cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
     for (let i = cx - span; i <= cx + span; i++) for (let j = cy - span; j <= cy + span; j++) {
       const a = this.m.get(i * 4096 + j);
-      if (a) for (const h of a) { const u = h.x - x, v = h.y - y, need = (h.d + d) / 2 + gap - 1e-6; if (u * u + v * v < need * need) return true; }
+      if (a) for (const h of a) { const u = h.x - x, v = h.y - y, need = (h.d + d) / 2 + Math.max(gap, apart(u, d, h.d, this.min, this.any)) - 1e-6; if (u * u + v * v < need * need) return true; }
     }
     return false;
   }
 }
 
 class Board {
-  constructor(o) { this.o = o; this.holes = []; this.b = new Bucket(); }
+  constructor(o) { this.o = o; this.holes = []; this.b = new Bucket(o.minGap); }
   inside(x, y, d) {
     const { W, H } = this.o, r = d / 2 + EDGE;
     return x >= r && x <= W - r && y >= r && y <= H - r;
@@ -303,7 +307,7 @@ class Board {
       const [X, Y] = t.f(x, y);
       if (set.some((h) => hyp(h.x - X, h.y - Y) < SAME)) continue;
       if (!this.inside(X, Y, d) || this.erased(X, Y) || this.b.hits(X, Y, d, gap)) return 0;
-      if (set.some((h) => hyp(h.x - X, h.y - Y) < d + gap - 1e-6)) return 0;
+      if (set.some((h) => hyp(h.x - X, h.y - Y) < d + Math.max(gap, apart(h.x - X, d, d, this.o.minGap)) - 1e-6)) return 0;
       set.push({ x: X, y: Y, d, part });
     }
     for (const h of set) { this.holes.push(h); this.b.add(h); }
@@ -321,27 +325,30 @@ const keyAt = (keys, t) => {
 
 // from から順に n 個、間隔(理想の m 倍)を保って置いてみる
 function march(T, from, to, n, m) {
+  const ideal = (i, j) => Math.max(idealGap((T.d[i] + T.d[j]) / 2, T.min), apart(T.x[i] - T.x[j], T.d[i], T.d[j], T.min, T.any) + 0.1);
   const at = [];
   let prev = from, i = from;
   for (let k = 0; k < n; k++) {
-    while (i <= to && hyp(T.x[i] - T.x[prev], T.y[i] - T.y[prev]) < (T.d[i] + T.d[prev]) / 2 + m * idealGap((T.d[i] + T.d[prev]) / 2)) i++;
+    while (i <= to && hyp(T.x[i] - T.x[prev], T.y[i] - T.y[prev]) < (T.d[i] + T.d[prev]) / 2 + m * ideal(i, prev)) i++;
     if (i > to) return null;
     at.push(i);
     prev = i;
   }
   const last = hyp(T.x[to] - T.x[prev], T.y[to] - T.y[prev]) - (T.d[to] + T.d[prev]) / 2;
-  return { at, m: last / idealGap((T.d[to] + T.d[prev]) / 2) };
+  return { at, m: last / ideal(to, prev) };
 }
 
 // 2 つの固定点の間を、すべての間隔がそろうように埋める
-function fillSpan(T, a, b, lambda, minGap) {
+function fillSpan(T, a, b, lambda) {
   let len = 0, dsum = 0;
   for (let i = a + 1; i <= b; i++) len += hyp(T.x[i] - T.x[i - 1], T.y[i] - T.y[i - 1]);
   for (let i = a; i <= b; i++) dsum += T.d[i];
-  const d = dsum / (b - a + 1), g = lambda * idealGap(d);
+  const d = dsum / (b - a + 1), ideal = Math.max(idealGap(d, T.min), apart(T.x[a] - T.x[b], d, d, T.min, T.any) + 0.1);
+  lambda = Math.max(lambda, (T.min + 0.1) / ideal); // 詰めたい線でも、最小間隔より狭くはしない
+  const g = lambda * ideal;
   const guess = Math.round((len - (T.d[a] + T.d[b]) / 2 - g) / (d + g));
   let best = null;
-  for (let n = Math.max(0, guess - 1); n <= Math.max(0, guess) + 1; n++) {
+  for (let n = Math.max(0, guess - 2); n <= Math.max(0, guess) + 1; n++) {
     let lo = 0, hi = Math.max(1, len / 2), got = march(T, a, b, n, 0);
     if (!got) continue;
     if (n) for (let k = 0; k < 22; k++) {
@@ -349,13 +356,14 @@ function fillSpan(T, a, b, lambda, minGap) {
       if (r && r.m >= mid) { lo = mid; got = r; } else hi = mid;
     }
     const seq = [a, ...got.at, b];
-    let min = Infinity, m = 0;
+    let near = false, m = 0;
     for (let k = 1; k < seq.length; k++) {
       const e = hyp(T.x[seq[k]] - T.x[seq[k - 1]], T.y[seq[k]] - T.y[seq[k - 1]]) - (T.d[seq[k]] + T.d[seq[k - 1]]) / 2;
-      min = Math.min(min, e);
-      m += e / idealGap((T.d[seq[k]] + T.d[seq[k - 1]]) / 2);
+      const i = seq[k], j = seq[k - 1], need = apart(T.x[i] - T.x[j], T.d[i], T.d[j], T.min, T.any);
+      near ||= e < need - 1e-6;
+      m += e / Math.max(idealGap((T.d[i] + T.d[j]) / 2, T.min), need + 0.1);
     }
-    if (n && min < minGap - 1e-6) continue;
+    if (n && near) continue;
     m /= seq.length - 1;
     const score = Math.abs(Math.log(Math.max(m, 0.05) / lambda));
     if (!best || score < best.score) best = { at: got.at, score };
@@ -368,9 +376,10 @@ function placeLine(board, track, part, index, lambda) {
   const d = new Float64Array(n);
   for (let i = 0; i < n; i++) d[i] = snap(keyAt(part._mm, n > 1 ? i / (track.closed ? n : n - 1) : 0));
   // すでにある穴(写しの分も含む)に近すぎる区間を調べる
+  const any = !!part.spin; // 回して写す線は、写した先で縦になることがある
   let near = board.b;
   if (tf.length > 1) {
-    near = new Bucket();
+    near = new Bucket(minGap, any);
     const seen = new Set();
     for (const h of board.holes) for (const t of tf) {
       const [x, y] = t.g(h.x, h.y), k = Math.round(x * 4) + ',' + Math.round(y * 4);
@@ -380,12 +389,12 @@ function placeLine(board, track, part, index, lambda) {
   const lam = lambda * part._gap;
   const free = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
-    const x = track.x[i], y = track.y[i], join = Math.max(minGap, 0.85 * lam * idealGap(d[i]));
+    const x = track.x[i], y = track.y[i], join = Math.max(minGap, 0.85 * lam * idealGap(d[i], minGap));
     let ok = !near.hits(x, y, d[i], join);
     for (const t of tf) {
       if (!ok) break;
       const [X, Y] = t.f(x, y), e = hyp(X - x, Y - y);
-      ok = board.inside(X, Y, d[i]) && !board.erased(X, Y) && (t.id || e < SAME || e >= d[i] + minGap);
+      ok = board.inside(X, Y, d[i]) && !board.erased(X, Y) && (t.id || e < SAME || e >= d[i] + apart(X - x, d[i], d[i], minGap));
     }
     free[i] = ok ? 1 : 0;
   }
@@ -410,7 +419,7 @@ function placeLine(board, track, part, index, lambda) {
   }
   const made = [];
   for (const idx of runs) {
-    const T = { x: idx.map((i) => track.x[i]), y: idx.map((i) => track.y[i]), d: idx.map((i) => d[i]) };
+    const T = { x: idx.map((i) => track.x[i]), y: idx.map((i) => track.y[i]), d: idx.map((i) => d[i]), min: minGap, any };
     const last = idx.length - 1;
     const isEnd = (k) => !track.closed && (idx[k] === 0 || idx[k] === n - 1);
     // 必ず穴を置く場所：端・角・ほかの線との交点
@@ -424,13 +433,13 @@ function placeLine(board, track, part, index, lambda) {
       const e = hyp(T.x[a.k] - T.x[b.k], T.y[a.k] - T.y[b.k]) - (T.d[a.k] + T.d[b.k]) / 2;
       let len = 0;
       for (let k = a.k + 1; k <= b.k && len < 60; k++) len += hyp(T.x[k] - T.x[k - 1], T.y[k] - T.y[k - 1]);
-      if (e >= minGap - 1e-6 || len > (T.d[a.k] + T.d[b.k]) / 2 + minGap + 6) { q++; continue; }
+      if (e >= apart(T.x[a.k] - T.x[b.k], T.d[a.k], T.d[b.k], minGap, any) - 1e-6 || len > (T.d[a.k] + T.d[b.k]) / 2 + minGap + 6) { q++; continue; }
       if (fix.length === 2) { fix = [a.w > b.w ? a : b.w > a.w ? b : { k: Math.round((a.k + b.k) / 2), w: 1 }]; break; }
       if (b.w > a.w || (b.w === a.w && q === fix.length - 1 && q > 1)) { fix.splice(q - 1, 1); if (q > 1) q--; } else fix.splice(q, 1);
     }
     const seq = [];
     for (let q = 0; q < fix.length; q++) {
-      if (q) seq.push(...fillSpan(T, fix[q - 1].k, fix[q].k, lam, minGap).map((k) => ({ k, w: 0 })));
+      if (q) seq.push(...fillSpan(T, fix[q - 1].k, fix[q].k, lam).map((k) => ({ k, w: 0 })));
       if (!(loop && q === fix.length - 1 && q > 0)) seq.push(fix[q]);
     }
     for (const s of seq) made.push({ x: T.x[s.k], y: T.y[s.k], d: T.d[s.k], w: s.w });
@@ -450,9 +459,9 @@ function placeRing(board, part, index, lambda) {
   const N = 720, arc = [0];
   const pt = (t) => { const a = rx * Math.cos(t), b = ry * Math.sin(t); return [cx + a * Math.cos(rot) - b * Math.sin(rot), cy + a * Math.sin(rot) + b * Math.cos(rot)]; };
   for (let i = 1; i <= N; i++) { const p = pt(start + (2 * Math.PI * (i - 1)) / N), q = pt(start + (2 * Math.PI * i) / N); arc.push(arc[i - 1] + hyp(q[0] - p[0], q[1] - p[1])); }
-  const len = arc[N], avg = cyc.reduce((a, b) => a + b, 0) / cyc.length, big = Math.max(...cyc);
-  const most = Math.floor(len / (cyc.length > 1 ? avg + board.o.minGap + 0.2 : big + board.o.minGap + 0.2));
-  let n = part.n ? Math.round(num(part.n) / Math.max(1, lambda * 0.8)) : Math.round(len / (avg + lambda * part._gap * idealGap(avg)));
+  const len = arc[N], avg = cyc.reduce((a, b) => a + b, 0) / cyc.length, big = Math.max(...cyc), min = apart(0, Math.min(...cyc), Math.min(...cyc), board.o.minGap);
+  const most = Math.floor(len / (cyc.length > 1 ? avg + min + 0.2 : big + min + 0.2));
+  let n = part.n ? Math.round(num(part.n) / Math.max(1, lambda * 0.8)) : Math.round(len / (avg + lambda * part._gap * idealGap(avg, min)));
   n = clamp(n, 1, Math.max(1, most));
   if (cyc.length > 1 && n >= cyc.length) n -= n % cyc.length;
   let count = 0;
@@ -492,7 +501,7 @@ function placeFill(board, part, index, lambda) {
   if (!tracks.length) return 0;
   const [x0, y0, x1, y1] = boxOf(tracks), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
   const mm = part._mm, big = Math.max(...mm), avg = mm.reduce((a, b) => a + b, 0) / mm.length;
-  const pitch = Math.max(big + board.o.minGap, avg + lambda * part._gap * idealGap(avg));
+  const pitch = Math.max(big + (part.angle ? apart(0, big, big, board.o.minGap) : board.o.minGap), avg + lambda * part._gap * idealGap(avg, board.o.minGap));
   const ang = (num(part.angle) * Math.PI) / 180, c = Math.cos(ang), s = Math.sin(ang), row = (pitch * Math.sqrt(3)) / 2;
   const reach = Math.ceil(hyp(x1 - x0, y1 - y0) / row / 2) + 2;
   // 大きさの変化の向き：out=中心→ふち、down=上→下、right=左→右
@@ -721,7 +730,7 @@ export function check(holes, opt) {
     if (h.x - h.d / 2 < 0 || h.y - h.d / 2 < 0 || h.x + h.d / 2 > o.W || h.y + h.d / 2 > o.H) bad.push({ type: 'edge', i });
     for (let j = 0; j < i; j++) {
       const g = holes[j], e = hyp(g.x - h.x, g.y - h.y) - (g.d + h.d) / 2;
-      if (e < o.minGap - 0.03) bad.push({ type: 'gap', i, j, gap: Math.round(e * 100) / 100 });
+      if (e < apart(g.x - h.x, g.d, h.d, o.minGap) - 0.03) bad.push({ type: 'gap', i, j, gap: Math.round(e * 100) / 100 });
     }
   });
   return bad;
