@@ -25,10 +25,10 @@ test('少しくずれた行は直して読み、読めない行は飛ばす', ()
 });
 
 test('届いた部品から順に渡し、頼み方の決まりを守る', async () => {
-  const seen = [], ctl = new AbortController(), w = await draw(fake(LINES), 'たのみ', { signal: ctl.signal, tier: 'complex', images: [new Blob(['x'])], onUpdate: (d) => seen.push([d.title, d.parts.length]) });
+  const seen = [], ctl = new AbortController(), w = await draw(fake(LINES), 'たのみ', { signal: ctl.signal, images: [new Blob(['x'])], onUpdate: (d) => seen.push([d.title, d.parts.length]) });
   assert.deepEqual(seen, [['', 0], ['月の輪', 0], ['月の輪', 1], ['月の輪', 2]]);
   assert.deepEqual([w.title, w.idea, w.parts.length, w.truncated], ['月の輪', '静かな輪です。', 2, false]);
-  const { o } = fake.got; assert.equal(o.cache, false); assert.equal(o.modelTier, 'complex'); assert.equal(o.images.length, 1); assert.equal(o.signal, ctl.signal);
+  const { o } = fake.got; assert.equal(o.cache, false); assert.equal(o.modelTier, 'default'); assert.equal(o.images.length, 1); assert.equal(o.signal, ctl.signal);
 });
 
 test('まとめて 1 つの JSON で返ってきても読める', async () => {
@@ -42,7 +42,7 @@ test('部品がないとき、途中で切れたとき', async () => {
 });
 
 test('頼む文に、題材・上限・紙の大きさ・方向が入る', () => {
-  for (const cap of [60, 120, 180]) for (const dir of DIRECTIONS) { const p = designPrompt({ motif: '松と鶴', dir, cap, W: 200, H: 260 }); for (const s of ['「松と鶴」', `最大${cap}個`, '幅200×高さ260', dir.ask, '2,4,6,8,10,12,14,15']) assert.ok(p.includes(s), s); assert.ok(!p.includes('undefined')); }
+  for (const cap of [10, 40, 70, 100, 155, 300]) for (const dir of DIRECTIONS) { const p = designPrompt({ motif: '松と鶴', dir, cap, W: 200, H: 260 }); for (const s of ['「松と鶴」', `最大${cap}個`, '幅200×高さ260', dir.ask, '2,4,6,8,10,12,14,15']) assert.ok(p.includes(s), s); assert.ok(!p.includes('undefined')); }
   const p = designPrompt({ motif: '', dir: REDRAWS[0], cap: 120, W: 200, H: 260, picture: true, avoid: '前の案' }); assert.ok(p.includes('添付した画像') && p.includes('「前の案」とは') && !p.includes('undefined'));
   const s = SAMPLES[0], q = revisePrompt({ work: s, ask: '目を大きく', cap: 180, W: 200, H: 260, n: 173, look: true }); assert.ok(q.includes('目を大きく') && q.includes('穴は173個') && q.includes(toLines(s)) && q.includes('添付画像は'));
 });

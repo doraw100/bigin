@@ -49,18 +49,40 @@ async function deflate(bytes) {
   } catch { return { data: bytes, filter: '' }; }
 }
 
+/**
+ * 穴ごとの径の数字の置き場所。6mm 以上は輪の中、2mm と 4mm は輪のすぐ外の、いちばん空いている側に置く。
+ * 戻り値は holes と同じ並びの { t, x(中央), y(文字の下端), size }
+ */
+export function holeLabels(holes) {
+  const put = [];
+  return holes.map((h) => {
+    const r = h.d / 2, t = String(h.d);
+    if (h.d >= 6) return { t, x: h.x, y: h.y + r * 0.83, size: Math.min(3.2, Math.max(2.1, h.d * 0.3)) };
+    let best = null;
+    for (let i = 0; i < 16; i++) { // 右下から順に調べ、ほかの穴と数字からいちばん離れるところ
+      const a = Math.PI / 4 + (i * Math.PI) / 8, x = h.x + Math.cos(a) * (r + 1.15), y = h.y + Math.sin(a) * (r + 1.15);
+      let room = 3;
+      for (const o of holes) if (o !== h) room = Math.min(room, Math.hypot(o.x - x, o.y - y) - o.d / 2);
+      for (const o of put) room = Math.min(room, Math.hypot(o[0] - x, o[1] - y) - 0.8);
+      if (!best || room > best.room + 0.05) best = { room, x, y };
+    }
+    put.push([best.x, best.y]);
+    return { t, x: best.x, y: best.y + 0.72, size: 2 };
+  });
+}
+export const crossOf = (d) => Math.min(1.3, d * 0.15); // 中心の十字の、片側の長さ
+
 function drawHole(h, ox, oy) {
   const c = COLORS[h.d], x = ox + h.x, y = oy + h.y, r = h.d / 2, out = [];
   if (h.d === 2) return `${rgb(c)} rg ${circle(x, y, r)} f`;
   out.push(`${rgb(c, 0.14)} rg ${rgb(c)} RG 0.35 w ${circle(x, y, r - 0.17)} B`);
-  const m = Math.min(1.3, r * 0.42);
+  const m = crossOf(h.d);
   out.push(`0.1 0.1 0.1 RG 0.16 w ${line(x - m, y, x + m, y)} ${line(x, y - m, x, y + m)}`);
-  if (h.d >= 6) { const s = Math.min(3.2, h.d * 0.3); out.push(`${rgb(c)} rg ${digits(String(h.d), x, y + r * 0.8, s)}`); }
   return out.join('\n');
 }
 
 /**
- * 型紙 PDF を作る。work: { title, holes, W, H, label(難易度), bamboo(竹の直径mm) }
+ * 型紙 PDF を作る。work: { title, holes, W, H, label(ひとこと), bamboo(竹の直径mm) }
  * 戻り値は Uint8Array
  */
 export async function templatePdf(work) {
@@ -71,11 +93,13 @@ export async function templatePdf(work) {
   c.push(`[2 2] 0 d ${line(SHEET.w / 2, oy, SHEET.w / 2, oy + H)} [] 0 d`);
   for (const y of [oy, oy + H]) { const s = y === oy ? 3 : -3; c.push(`0.35 0.35 0.35 rg ${f(SHEET.w / 2)} ${f(y + s)} m ${f(SHEET.w / 2 - 1.6)} ${f(y)} l ${f(SHEET.w / 2 + 1.6)} ${f(y)} l h f`); }
   for (const h of holes) c.push(drawHole(h, ox, oy));
+  holeLabels(holes).forEach((l, i) => c.push(`${rgb(COLORS[holes[i].d])} rg ${digits(l.t, ox + l.x, oy + l.y, l.size)}`));
   // 下の欄：ドリル別の数(原寸の丸)と、縮尺を確かめる物差し
   const items = [
-    { t: work.title || '竹あかりの型紙', x: 0, y: 5, size: 4.2, bold: 1, max: 100 },
-    { t: `全部で ${holes.length} 穴${work.label ? `（${work.label}）` : ''}${work.bamboo ? `　竹の直径 ${work.bamboo}mm 用` : ''}`, x: 0, y: 9.4, size: 2.7, max: 100 },
+    { t: work.title || '竹あかりの型紙', x: 0, y: 4.4, size: 4.2, bold: 1, max: 100 },
+    { t: `全部で ${holes.length} 穴${work.label ? `（${work.label}）` : ''}${work.bamboo ? `　竹の直径 ${work.bamboo}mm 用` : ''}`, x: 0, y: 8.4, size: 2.7, max: 100 },
     { t: '「実際のサイズ（100%）」で印刷し、この線が 5cm か定規で確認', x: 200, y: 4.2, size: 2.7, right: 1 },
+    { t: '数字はドリルの径（mm）。十字か点の中心に刃先を当てます', x: 200, y: 13.4, size: 2.5, right: 1 },
     { t: '中央の点線を竹の正面に合わせて巻きつけます', x: 200, y: 19.5, size: 2.5, right: 1 },
   ];
   let x = 5;
@@ -84,7 +108,7 @@ export async function templatePdf(work) {
     c.push(drawHole({ x: x + r, y: cy, d }, 0, 0));
     x += d + 1.2;
     items.push({ t: `${d}mm`, x: x - 5, y: 16.6, size: 2.4, bold: 1 }, { t: `×${n}`, x: x - 5, y: 20, size: 3, bold: 1 });
-    x += 9.6;
+    x += 8.2;
   }
   const rx = 155, ry = foot + 9;
   c.push(`0 0 0 RG 0.3 w ${line(rx, ry, rx + 50, ry)}`);

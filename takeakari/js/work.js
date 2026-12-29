@@ -4,17 +4,17 @@
 // 大きさや難易度を変えて並べ直しても、直したところが残るようにする。
 // 配列は書きかえずに新しく作り直す。こうしておくと、元に戻すための控えが軽くてすむ。
 
-import { LEVELS, layout, scaleParts, check } from './engine.js';
+import { CAP_MAX, readCap, levelOf, layout, scaleParts, check } from './engine.js';
 
 export const W = 200, H = 260; // 型紙の大きさ(mm)。A4 に、説明を添えて収まる
 const MARGIN = 4;
 const r1 = (v) => Math.round(v * 10) / 10, mid = (a, b) => (a + b) / 2, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-export const makeWork = (o) => ({
-  title: '', idea: '', motif: '', dir: '', label: '', level: 'normal', size: 100, bore: 1, center: false,
-  parts: [], fixed: [], erase: [], holes: [], dropped: 0, state: 'ready', note: '', undo: [], redo: [], ...o,
+// cap = 穴の数の上限、own = 「上限指定」で選んだか
+export const makeWork = ({ level, ...o }) => ({
+  title: '', idea: '', motif: '', dir: '', label: '', size: 100, bore: 1, center: false,
+  parts: [], fixed: [], erase: [], holes: [], dropped: 0, state: 'ready', note: '', undo: [], redo: [], own: !levelOf(readCap({ level, ...o })), ...o, cap: readCap({ level, ...o }),
 });
-export const capOf = (w) => LEVELS[w.level].max;
 
 /** 穴の並びの枠。{x0,y0,x1,y1,w,h} */
 export function boxOf(holes) {
@@ -24,7 +24,7 @@ export function boxOf(holes) {
 }
 // 100% のときの枠。部品が変わるまで使い回す
 export function fullBox(w) {
-  if (w.boxFor !== w.parts) { w.box = boxOf(layout(w.parts, { W, H, cap: LEVELS.hard.max }).holes); w.boxFor = w.parts; }
+  if (w.boxFor !== w.parts) { w.box = boxOf(layout(w.parts, { W, H, cap: CAP_MAX }).holes); w.boxFor = w.parts; }
   return w.box;
 }
 /** いまの大きさでの置き方。scaleParts に渡す形 */
@@ -41,7 +41,7 @@ const toDesign = (f, p) => ({ ...p, x: f.cx + (p.x - f.cx - f.dx) / f.s, y: f.cy
 /** 部品から穴を並べ直す */
 export function build(w) {
   const f = frame(w), same = f.s === 1 && f.bore === 1 && !f.dx && !f.dy;
-  const r = layout(same ? w.parts : scaleParts(w.parts, f), { W, H, cap: capOf(w), fixed: w.fixed.map((p) => toPaper(f, p)), erase: w.erase.map((p) => toPaper(f, p)) });
+  const r = layout(same ? w.parts : scaleParts(w.parts, f), { W, H, cap: w.cap, fixed: w.fixed.map((p) => toPaper(f, p)), erase: w.erase.map((p) => toPaper(f, p)) });
   w.holes = r.holes; w.dropped = r.dropped;
   return w;
 }
@@ -77,7 +77,7 @@ export const addHole = (w, x, y, d) => { const h = { x: r1(x), y: r1(y), d, part
 
 /* ---------- 元に戻す ---------- */
 
-const KEYS = ['title', 'idea', 'level', 'size', 'bore', 'center', 'parts', 'fixed', 'erase', 'holes', 'dropped'];
+const KEYS = ['title', 'idea', 'cap', 'own', 'size', 'bore', 'center', 'parts', 'fixed', 'erase', 'holes', 'dropped'];
 const shot = (w) => Object.fromEntries(KEYS.map((k) => [k, w[k]]));
 /** 変える前に呼ぶ */
 export function remember(w) { w.undo = [...w.undo, shot(w)].slice(-80); w.redo = []; }
@@ -87,6 +87,6 @@ export function redo(w) { const s = w.redo.at(-1); if (!s) return false; w.undo 
 /** 棚から出した図案を使える形にする。穴の決まりに合わなければ、部品から並べ直す */
 export function revive(o) {
   const w = makeWork(o);
-  if (!w.holes.length || check(w.holes, { W, H, cap: capOf(w) }).length) build(w);
+  if (!w.holes.length || check(w.holes, { W, H, cap: w.cap }).length) build(w);
   return w;
 }

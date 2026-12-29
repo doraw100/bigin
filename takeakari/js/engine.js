@@ -11,11 +11,14 @@
 
 export const DRILLS = [2, 4, 6, 8, 10, 12, 14, 15];
 
-export const LEVELS = {
-  easy: { max: 60, label: 'かんたん' },
-  normal: { max: 120, label: 'ふつう' },
-  hard: { max: 180, label: 'むずかしい' },
-};
+// 選べる穴の数。このほかに「上限指定」で、CAP_MIN〜CAP_MAX の好きな数にできる
+export const LEVELS = [{ cap: 40, label: 'かんたん' }, { cap: 70, label: 'ふつう' }, { cap: 100, label: 'むずかしい' }];
+export const CAP_MIN = 10, CAP_MAX = 300;
+const OLD = { easy: 60, normal: 120, hard: 180 }; // 前の版で保存した作品は、そのときの上限のまま開く
+export const fitCap = (v) => Math.min(CAP_MAX, Math.max(CAP_MIN, Math.round(v)));
+export const levelOf = (cap) => LEVELS.find((l) => l.cap === cap);
+/** 作品や保存データから、穴の数の上限を読む */
+export const readCap = (o) => (Number.isFinite(o?.cap) ? fitCap(o.cap) : Object.hasOwn(OLD, o?.level) ? OLD[o.level] : 70);
 
 export const MIN_GAP = 3;
 export const EDGE = 2; // 型紙のふちと穴のふちの最小距離

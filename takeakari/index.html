@@ -79,11 +79,13 @@
         </div>
       </div>
 
-      <div class="seg levels" id="levels" role="radiogroup" aria-label="難易度"></div>
+      <div class="field number">
+        <p class="cap" id="numcap">穴の数（難易度）</p>
+        <div class="seg levels" id="levels" role="radiogroup" aria-labelledby="numcap"></div>
+      </div>
 
       <div id="call">
         <button type="button" class="main" id="go">図案を3つ考えてもらう</button>
-        <label class="check" id="deeprow"><input type="checkbox" id="deep">じっくり考える（時間とClaudeの利用枠を多めに使います）</label>
       </div>
       <p class="hint" id="callhint" role="status"></p>
       <p class="alert" id="noai" role="status" hidden></p>
@@ -120,8 +122,10 @@
         <div class="seg" role="radiogroup" aria-labelledby="borecap">
           <label><input type="radio" name="bore" value="0.75">小さめ</label><label><input type="radio" name="bore" value="1" checked>もとのまま</label><label><input type="radio" name="bore" value="1.3">大きめ</label>
         </div>
-        <p class="cap" id="levelcap">この図案の難易度</p>
-        <div class="seg levels" id="levels2" role="radiogroup" aria-labelledby="levelcap"></div>
+        <div class="field number">
+          <p class="cap" id="levelcap">この図案の穴の数（難易度）</p>
+          <div class="seg levels" id="levels2" role="radiogroup" aria-labelledby="levelcap"></div>
+        </div>
         <p class="cap" id="lightcap">光の色</p>
         <div class="seg" id="lights" role="radiogroup" aria-labelledby="lightcap"></div>
         <p class="cap">穴をひとつずつ直す</p>

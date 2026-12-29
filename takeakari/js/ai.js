@@ -23,11 +23,15 @@ const js = (o) => JSON.stringify(o);
 export const toLines = (w) => [js({ title: w.title, idea: w.idea }), ...w.parts.map(js)].join('\n');
 const sample = (id) => SAMPLES.find((s) => s.id === id);
 
-const AMOUNT = {
-  60: '部品は2〜5個。主役ひとつの外側の形だけを径6〜8の穴で切れ目なくたどり、中は目や芯など大きめの穴を数個だけ。内側の線や背景は描かない。線の長さは合計500mmまで（spin や flip の複製分も含む）。',
-  120: '部品は4〜9個。主役に6〜7割の穴を使い、残りで細部か脇役をひとつ。線の長さは合計1000mmまで（spin や flip の複製分も含む）。',
-  180: '部品は7〜16個。主役を細部まで描き込み、2〜4mmの細かい光で奥行きや質感を足す。線の長さは合計1500mmまで（spin や flip の複製分も含む）。',
-};
+// 穴の数に見合った描き込み方。上限は自由に選べるので、近い段の書き方を使い、線の長さは数に合わせて決める
+const AMOUNTS = [
+  [50, '部品は1〜4個。主役ひとつの外側の形だけを、いちばん単純な姿で切れ目なくたどる。中は目や芯など大きめの穴を1〜3個だけ。脇役・内側の線・背景は描かない（方向に脇役の指示があっても、穴1〜3個の点で添えるだけ）。細い突起や細かい凹凸は省く。'],
+  [80, '部品は2〜6個。主役ひとつの外側の形を切れ目なくたどり、中は特徴を決める線1〜2本と目や芯だけ。脇役は小さなものをひとつまで。'],
+  [140, '部品は4〜9個。主役に6〜7割の穴を使い、残りで細部か脇役をひとつ。'],
+  [200, '部品は7〜16個。主役を細部まで描き込み、2〜4mmの細かい光で奥行きや質感を足す。'],
+  [1e9, '部品は10〜24個。主役を細部まで描き込み、脇役や背景も2〜4mmの細かい光で加えて、奥行きのある絵にする。'],
+];
+const amount = (cap) => `${AMOUNTS.find(([n]) => cap <= n)[1]}線の長さは合計${Math.round((cap * 8.3) / 10) * 10}mmまで（spin や flip の複製分も含む）。`;
 
 const rules = (cap, W, H) => `あなたは竹あかり（竹に丸い穴をあけ、中の灯りで絵を浮かび上がらせる工芸）の一流の図案家です。
 絵そのものではなく「設計データ」を書いてください。線や輪を書けば、アプリがその上に丸い穴を等間隔に並べます。
@@ -35,7 +39,7 @@ const rules = (cap, W, H) => `あなたは竹あかり（竹に丸い穴をあ�
 # 紙面と穴
 - 幅${W}×高さ${H}（mm）。左上が(0,0)、右が+x、下が+y。ふちから6mm以上内側に描く
 - 竹に巻くので、正面から一度に見えるのは中央の幅130mmほど。主役の見せ場（顔・目・花の芯）は x=45〜155 に置く
-- 穴の直径は 2,4,6,8,10,12,14,15 だけ。穴は全部で最大${cap}個。${AMOUNT[cap] || AMOUNT[120]}
+- 穴の直径は 2,4,6,8,10,12,14,15 だけ。穴は全部で最大${cap}個。${amount(cap)}
 - 線の上の穴の中心間隔は、およそ 径×1.25+2.6mm（2mm穴で5mm、4mmで7.6mm、6mmで10mm、8mmで12.6mm、10mmで15mm、15mmで21mm）。線の長さから部品ごとの穴の数を見積もり、合計が上限の7〜9割に収まるようにする
 - 上限を超えると、線の間隔が広がって形がぼやけ、後ろに書いた部品から消える。大事な部品から順に書く
 
@@ -61,19 +65,19 @@ const rules = (cap, W, H) => `あなたは竹あかり（竹に丸い穴をあ�
 - 写実の細部や小さな文字は点では読めないので描かない
 
 # 書き方
-1行目：{"plan":"構図の覚え書き。主な部分の位置と大きさを座標で、120字以内","holes":"部品ごとの穴の見積もりと合計（例：輪郭44＋目2＋ひれ8＝54）"}
+1行目：{"plan":"構図の覚え書き。主な部分の位置と大きさを座標で、120字以内","holes":"部品ごとの穴の見積もりと合計（例：輪郭24＋目2＋ひれ8＝34）"}
 2行目：{"title":"作品名（12字以内）","idea":"見どころを1〜2文。やさしい日本語で、使い手に話すように"}
 3行目から：部品を大事な順に、1行に1つ。
 JSON以外の文（説明やコードの囲み）は書かない。`;
 
-const examples = (ids) => ids.map((id) => { const s = sample(id); return `「${s.title}」（最大${{ easy: 60, normal: 120, hard: 180 }[s.level]}個）\n${toLines(s)}`; }).join('\n\n');
+const examples = (ids) => ids.map((id) => { const s = sample(id); return `「${s.title}」（最大${s.cap}個）\n${toLines(s)}`; }).join('\n\n');
 
 /** 新しい図案を頼む文。o: {motif, dir(DIRECTIONS の 1 つ), cap, W, H, picture(画像つきか), avoid(前に出した案。ちがう構図にしたいとき)} */
 export function designPrompt({ motif, dir, cap, W, H, picture, avoid }) {
   return `${rules(cap, W, H)}
 
 # 手本（書き方の参考。形をそのまま使い回さない）
-${examples(cap <= 60 ? ['yuki', 'usagi'] : ['usagi', 'yuki'])}
+${examples(cap <= 80 ? ['yuki', 'usagi'] : ['usagi', 'yuki'])}
 
 # 今回の依頼
 ${picture ? `添付した画像を、竹あかりの図案に描き起こしてください。写すのは主題のロゴや絵だけ。写真に写りこんだ背景・影・まわりの物は描かない。${motif ? `\n依頼主からの補足：「${motif}」` : ''}` : `題材：「${motif}」`}
@@ -129,7 +133,7 @@ const text = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().sl
  * Claude に頼んで設計データを受け取る。
  * ask = window.claude の sample 関数。onUpdate({plan,title,idea,parts}) は 1 つ読めるたびに呼ばれる
  */
-export async function draw(ask, prompt, { images, signal, tier, onUpdate } = {}) {
+export async function draw(ask, prompt, { images, signal, onUpdate } = {}) {
   const w = { plan: '', title: '', idea: '', parts: [] };
   const read = objectReader((o) => {
     if (typeof o.plan === 'string') w.plan = text(o.plan, 400);
@@ -138,8 +142,7 @@ export async function draw(ask, prompt, { images, signal, tier, onUpdate } = {})
     for (const p of Array.isArray(o.parts) ? o.parts : [o]) if (p && KINDS.includes(p.k)) w.parts.push(p);
     onUpdate?.(w);
   });
-  const opt = { cache: false, signal, onText: ({ delta }) => read(delta) };
-  if (tier) opt.modelTier = tier;
+  const opt = { cache: false, modelTier: 'default', signal, onText: ({ delta }) => read(delta) };
   if (images?.length) opt.images = images;
   const r = await ask(prompt, opt);
   if (!w.parts.length) throw { code: 'no_design', message: 'no parts' };

@@ -35,9 +35,9 @@ test('太さで、線の絵と塗られた形を見分ける', () => {
 
 test('写しとった穴は、元の形の上に並ぶ', () => {
   const m = maskOf(picture(300, 300, ring));
-  for (const cap of [60, 120, 180]) {
+  for (const cap of [40, 70, 100, 180, 300]) {
     const line = holesOf(m, 'line', cap), n = line.length, cx = line.reduce((s, h) => s + h.x, 0) / n, cy = line.reduce((s, h) => s + h.y, 0) / n, rs = line.map((h) => Math.hypot(h.x - cx, h.y - cy)), avg = rs.reduce((a, b) => a + b) / n;
-    assert.ok(n > 25 && n <= cap, `${cap} ${n}穴`); assert.ok(Math.max(...rs.map((r) => Math.abs(r - avg))) < 3, '輪の線の上に並ぶ');
+    assert.ok(n > 24 && n <= cap, `${cap} ${n}穴`); assert.ok(Math.max(...rs.map((r) => Math.abs(r - avg))) < 3, '輪の線の上に並ぶ');
     assert.ok(Math.abs(cx - 100) < 4 && Math.abs(cy - 130) < 4, '紙の中央に置く');
     for (const how of ['edge', 'pack']) assert.ok(holesOf(m, how, cap).length > 20, `${how} ${cap}`);
   }

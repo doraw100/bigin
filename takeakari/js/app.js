@@ -1,7 +1,7 @@
 // 画面のまとめ役。押されたことを図案(work.js)に伝え、舞台(scene.js / sheet.js)と操作欄を描き直す
 
-import { LEVELS, check, tally } from './engine.js';
-import { W, H, makeWork, capOf, build, boxOf, fullBox, frontWidth, fitFront, sizeRange, changeHole, moveHole, removeHole, addHole, remember, undo, redo, revive } from './work.js';
+import { LEVELS, CAP_MIN, CAP_MAX, fitCap, levelOf, check, tally } from './engine.js';
+import { W, H, makeWork, build, boxOf, fullBox, frontWidth, fitFront, sizeRange, changeHole, moveHole, removeHole, addHole, remember, undo, redo, revive } from './work.js';
 import { Scene } from './scene.js';
 import { Sheet } from './sheet.js';
 import { LIGHTS, drawFlat, drawBamboo } from './glow.js';
@@ -25,7 +25,30 @@ const inClaude = !!window.claude?.use;
 // 画面の状態。works = いま並んでいる案、prev = ひとつ前に並んでいた案
 const S = { tab: 'word', view: 'light', dia: 100, light: 'candle', works: [], cur: 0, prev: null, making: false, follow: false, live: null };
 const now = () => S.works[S.cur];
-const level = () => document.querySelector('[name=level]:checked')?.value || 'normal';
+
+/** 穴の数を選ぶ欄。決まった数か「上限指定」。changed({cap, own}) は、選び直すか数を決めるたびに呼ばれる */
+function numberPicker(id, changed) {
+  const v = { cap: 70, own: false };
+  const radio = (value, big, small) => el('label', {}, el('input', { type: 'radio', name: id, value }), big, el('small', {}, small));
+  const input = el('input', { type: 'text', inputmode: 'numeric', maxlength: 5, autocomplete: 'off' });
+  const step = (d) => el('button', { type: 'button', 'aria-label': d < 0 ? `上限を${-d}減らす` : `上限を${d}増やす`, onclick: () => choose(d < 0 ? Math.ceil(v.cap / 10) * 10 + d : Math.floor(v.cap / 10) * 10 + d, true) }, d < 0 ? `−${-d}` : `＋${d}`);
+  const less = step(-10), more = step(10), row = el('div', { class: 'own', hidden: true }, el('label', {}, '上限', input, '穴'), less, more, el('span', { class: 'hint' }, `${CAP_MIN}〜${CAP_MAX}の間で決められます`));
+  $(id).append(...LEVELS.map((l) => radio(l.cap, `${l.cap}穴`, l.label)), radio('own', '上限指定', '数を決める'));
+  $(id).after(row);
+  const show = () => {
+    for (const r of document.getElementsByName(id)) r.checked = r.value === (v.own ? 'own' : String(v.cap));
+    row.hidden = !v.own; less.disabled = v.cap <= CAP_MIN; more.disabled = v.cap >= CAP_MAX;
+    if (document.activeElement !== input) input.value = v.cap;
+  };
+  const choose = (cap, own) => { const c = fitCap(cap), same = c === v.cap && own === v.own; Object.assign(v, { cap: c, own }); input.value = c; show(); if (!same) changed({ ...v }); };
+  $(id).addEventListener('change', (e) => choose(e.target.value === 'own' ? v.cap : +e.target.value, e.target.value === 'own'));
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('change', () => { const n = parseInt(input.value.normalize('NFKC').replace(/[^\d]/g, ''), 10); choose(Number.isFinite(n) ? n : v.cap, true); }); // 全角の数字でもよい
+  show();
+  return { get: () => ({ ...v }), set: (o) => { Object.assign(v, { cap: fitCap(o.cap), own: !!o.own || !levelOf(o.cap) }); show(); } };
+}
+const wanted = numberPicker('levels', () => { if (S.tab === 'photo' && photo.file) retrace(); if (S.tab === 'text') letters(); }); // これから作る図案
+const fixing = numberPicker('levels2', (o) => edit((w) => { Object.assign(w, o); build(w); })); // いまの図案
 
 /* ---------- 舞台 ---------- */
 
@@ -84,7 +107,7 @@ function paintStage() {
     scene.instant = false;
   }
   if (shown !== w) sheet.sel = null;
-  if (!light) sheet.show({ holes: w.holes, W, H, cap: capOf(w) }); else if (sheet.sel) sheet.pick(null);
+  if (!light) sheet.show({ holes: w.holes, W, H, cap: w.cap }); else if (sheet.sel) sheet.pick(null);
   $('lampbox').setAttribute('aria-label', `竹あかりの立体の絵。${w.title || '図案'}、穴は${w.holes.length}個。左右の矢印キーで回せます`);
   shown = w;
 }
@@ -124,17 +147,17 @@ function paintNote() {
 
 const put = (id, v) => { const e = $(id); if (document.activeElement !== e && e.value !== String(v)) e.value = v; };
 function paintWork() {
-  const w = now(), n = w.holes.length, busy = !!w.ctl, cap = capOf(w), b = boxOf(w.holes), front = frontWidth(S.dia), round = Math.round(Math.PI * S.dia);
+  const w = now(), n = w.holes.length, busy = !!w.ctl, cap = w.cap, b = boxOf(w.holes), front = frontWidth(S.dia), round = Math.round(Math.PI * S.dia);
   put('title', w.title); $('workhead').textContent = w.sample && !w.undo.length ? '見本の図案' : 'いまの図案';
   $('idea').textContent = w.idea; $('idea').hidden = !w.idea;
-  $('total').textContent = n; $('cap').textContent = `（${LEVELS[w.level].label}は${cap}穴まで）`;
+  $('total').textContent = n; $('cap').textContent = `（上限${cap}穴）`;
   const list = tally(w.holes);
   if (sheet.only && !list.some((t) => t.d === sheet.only)) sheet.only = 0;
   $('drills').replaceChildren(...list.map(({ d, n: m }) => el('li', {}, el('button', { type: 'button', style: `--c:${COLORS[d]};--d:${d}`, 'aria-pressed': String(sheet.only === d), 'aria-label': `${d}mmの穴が${m}個`, onclick: () => only(d) }, el('i'), el('span', {}, `${d}mm`), el('b', {}, m)))));
   $('drillhint').hidden = !n;
   const bad = check(w.holes, { W, H, cap }).length, less = w.dropped && !busy;
   $('warn').hidden = !(bad || less);
-  $('warn').textContent = bad ? '近すぎる穴か、多すぎる穴があります。「図案の大きさ」を動かすと並べ直します。' : `穴の数に収めるため、後ろの部品を${w.dropped}個省きました。大きくするか、難易度を上げると戻ります。`;
+  $('warn').textContent = bad ? '近すぎる穴か、多すぎる穴があります。「図案の大きさ」を動かすと並べ直します。' : `穴の数に収めるため、後ろの部品を${w.dropped}個省きました。図案を大きくするか、穴の数の上限を上げると戻ります。`;
   $('knobs').disabled = busy || !n;
   for (const id of ['pdf', 'png', 'svg', 'photoout', 'keep', 'send', 'polish']) $(id).disabled = busy || !n;
   $('another').hidden = !w.again || w.state === 'error'; $('another').disabled = busy;
@@ -148,7 +171,7 @@ function paintWork() {
   $('wide').textContent = !n ? '' : b.w > round - 6 ? `直径${S.dia}mmの竹は、ひと回りが${round}mmです。この図案では左右の端が重なるので、小さくするか太い竹をお使いください。` : b.w > front ? `直径${S.dia}mmの竹で、正面から一度に見えるのは約${front}mmです。図案の左右は横へ回り込みます。` : `直径${S.dia}mmの竹なら、図案の全体が正面から見えます。`;
   $('fit').hidden = !n || b.w <= front + 1;
   for (const r of document.getElementsByName('bore')) r.checked = +r.value === w.bore;
-  for (const r of document.getElementsByName('level2')) r.checked = r.value === w.level;
+  fixing.set(w);
   for (const r of document.getElementsByName('light')) r.checked = r.value === S.light;
   $('go').textContent = S.making ? '止める' : S.tab === 'photo' ? 'Claudeに描き起こしてもらう' : '図案を3つ考えてもらう';
   $('go').classList.toggle('main', !S.making);
@@ -177,7 +200,7 @@ async function request(w, prompt, { images, old, wait }) {
     const f = ask || await asking;
     if (!f) throw { code: 'sampling_disabled' };
     const r = await draw(f, prompt, {
-      images, signal: ctl.signal, tier: $('deep').checked ? 'complex' : 'default',
+      images, signal: ctl.signal,
       onUpdate: (d) => {
         if (ctl.signal.aborted) return;
         w.title = d.title || w.title; w.idea = d.idea || w.idea;
@@ -208,7 +231,7 @@ const stopAll = (list = S.works) => list.forEach((w) => w.ctl?.abort());
 /** 新しい案をまとめて頼む。jobs: [{label, dir, ask(avoid)→頼む文}] */
 async function create(jobs, base, images) {
   stopAll();
-  const set = jobs.map((j) => makeWork({ ...base, dir: j.dir.id, label: j.dir.label, level: level() }));
+  const set = jobs.map((j) => makeWork({ ...base, dir: j.dir.id, label: j.dir.label, ...wanted.get() }));
   replaceWorks(set);
   Object.assign(S, { making: true, follow: true, view: 'light', live: null });
   faceFront(); toStage();
@@ -235,7 +258,7 @@ async function revise(text, look) {
   if (w.ctl || !w.holes.length) return;
   remember(w); toStage(); S.view = 'light';
   const images = look && ask && (await ask.limits?.().catch(() => null))?.images ? [await picked(w)] : undefined;
-  const ok = await request(w, revisePrompt({ work: w, ask: text, cap: capOf(w), W, H, n: w.holes.length, look: !!images }), { images, old: w.parts, wait: look ? 'Claudeが仕上がりを見ています' : 'Claudeが直し方を考えています' });
+  const ok = await request(w, revisePrompt({ work: w, ask: text, cap: w.cap, W, H, n: w.holes.length, look: !!images }), { images, old: w.parts, wait: look ? 'Claudeが仕上がりを見ています' : 'Claudeが直し方を考えています' });
   if (ok) say('図案を直しました');
   return ok;
 }
@@ -244,11 +267,11 @@ $('go').addEventListener('click', async () => {
   if (S.making) { stopAll(); return; }
   if (S.tab === 'photo') {
     if (!photo.file) { hint('先に、写真かロゴを選んでください。'); return; }
-    const blob = await photoBlob(), motif = '';
-    create(REDRAWS.map((dir) => ({ dir, ask: (avoid) => designPrompt({ motif, dir, cap: LEVELS[level()].max, W, H, picture: true, avoid }) })), { title: '' }, [blob]);
+    const blob = await photoBlob(), motif = '', { cap } = wanted.get();
+    create(REDRAWS.map((dir) => ({ dir, ask: (avoid) => designPrompt({ motif, dir, cap, W, H, picture: true, avoid }) })), { title: '' }, [blob]);
     return;
   }
-  const motif = $('motif').value.trim(), cap = LEVELS[level()].max;
+  const motif = $('motif').value.trim(), { cap } = wanted.get();
   if (!motif) { hint('作りたい題材を書いてください。下のアイデアを押しても入ります。'); $('motif').focus(); return; }
   hint('');
   create(DIRECTIONS.map((dir) => ({ dir, ask: (avoid) => designPrompt({ motif, dir, cap, W, H, avoid }) })), { motif });
@@ -287,7 +310,7 @@ $('wishes').replaceChildren(...WISHES.map((t) => el('button', { type: 'button', 
 const HOWS = { line: '線', edge: 'ふち', pack: '大小の穴' };
 /** AI を使わない案を並べる。つまみを動かしている間は同じ場所に入れかえ、手直しした案は「前の案」に残す。fresh = 別の画像になった */
 function lay(list, fresh) {
-  const set = list.map((o) => build(makeWork({ level: level(), ...o })));
+  const set = list.map((o) => build(makeWork({ ...wanted.get(), ...o })));
   if (!set.some((w) => w.holes.length)) return false;
   const again = S.live === S.works && !S.works.some((w) => w.undo.length || w.sid), dir = fresh ? '' : now().dir;
   stopAll();
@@ -302,7 +325,7 @@ async function retrace(fresh) {
   try {
     if (fresh || !photo.img) photo.img = await readImage(photo.file, { crop: photo.crop || undefined });
     if (id !== photo.turn) return;
-    const m = maskOf(photo.img, { cut: +$('depth').value, invert: $('invert').checked }), cap = LEVELS[level()].max;
+    const m = maskOf(photo.img, { cut: +$('depth').value, invert: $('invert').checked }), { cap } = wanted.get();
     const ok = m.box && lay((thickness(m) > 0.14 ? ['edge', 'pack', 'line'] : ['line', 'edge', 'pack']).map((how) => ({ dir: how, label: HOWS[how], title: '写しとった図案', // 塗られた形なら、ふちどりを先頭に
       parts: traceParts(m, how, { W, H, cap }) })), fresh);
     hint(ok ? ($('noai').hidden ? '写しとりで形がくずれるときは、Claudeが要点を選んで描き直します。画像がClaudeに送られるのは、上のボタンを押したときだけです。' : '') : '形を見つけられませんでした。「読みとる濃さ」を動かすか、形のところだけを囲んでください。');
@@ -362,7 +385,7 @@ addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])]
 
 let texting = 0;
 async function letters() {
-  const t = $('words').value.trim(), id = ++texting, tall = document.querySelector('[name=tall]:checked').value === '1', cap = LEVELS[level()].max, sans = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif';
+  const t = $('words').value.trim(), id = ++texting, tall = document.querySelector('[name=tall]:checked').value === '1', { cap } = wanted.get(), sans = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif';
   if (!t) return;
   const wait = (f) => Promise.race([document.fonts.load(f, t), new Promise((ok) => setTimeout(ok, 4000, []))]).catch(() => []);
   const [dot] = await Promise.all([wait('16px "DotGothic16"'), wait('500 40px "Zen Kaku Gothic New"'), wait('900 40px "Zen Kaku Gothic New"')]);
@@ -391,11 +414,8 @@ TABS.forEach((t, i) => {
   $(`tab-${t}`).addEventListener('click', () => tab(t));
   $(`tab-${t}`).addEventListener('keydown', (e) => { const d = { ArrowLeft: 2, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); const n = TABS[(i + d) % 3]; tab(n); $(`tab-${n}`).focus(); } });
 });
-for (const [box, name] of [['levels', 'level'], ['levels2', 'level2']]) $(box).append(...Object.entries(LEVELS).map(([k, o]) => el('label', {}, el('input', { type: 'radio', name, value: k, checked: k === 'normal' }), `${o.label}`, el('small', {}, `${o.max}穴まで`))));
 $('lights').append(...Object.entries(LIGHTS).map(([k, o]) => el('label', {}, el('input', { type: 'radio', name: 'light', value: k }), el('i', { style: o.hue ? 'background:conic-gradient(#f66,#fd6,#7e8,#6bf,#c7f,#f66)' : `background:rgb(${o.mid})` }), o.label)));
 
-$('levels').addEventListener('change', () => { if (S.tab === 'photo' && photo.file) retrace(); if (S.tab === 'text') letters(); });
-$('levels2').addEventListener('change', (e) => edit((w) => { w.level = e.target.value; build(w); }));
 $('lights').addEventListener('change', (e) => { S.light = e.target.value; paint(); });
 for (const r of document.getElementsByName('bore')) r.addEventListener('change', () => edit((w) => { w.bore = +r.value; build(w); }));
 { // つまみは、動かし始めの 1 回だけ控えをとる
@@ -432,7 +452,7 @@ async function save(btn, ext, make) {
   catch (e) { if (!e?.code) console.warn(e); told(saveSorry(e), btn); }
   b.textContent = was; b.disabled = false; paint();
 }
-const sheetOf = (w) => ({ title: w.title, holes: w.holes, W, H, label: LEVELS[w.level].label, bamboo: S.dia });
+const sheetOf = (w) => ({ title: w.title, holes: w.holes, W, H, label: w.own ? '' : levelOf(w.cap)?.label, bamboo: S.dia });
 const blobOf = (cv) => new Promise((ok) => cv.toBlob(ok, 'image/png'));
 $('pdf').addEventListener('click', () => save('pdf', 'pdf', async (w) => new Blob([await templatePdf(sheetOf(w))], { type: 'application/pdf' })));
 $('png').addEventListener('click', () => save('png', 'png', (w) => blobOf(sheetCanvas(sheetOf(w)))));
@@ -493,7 +513,7 @@ const plain = (w) => { const { ctl, again, undo: u, redo: r, box, boxFor, kept, 
 function start(d) {
   paintIdeas();
   for (const id of ['motif', 'words', 'wish']) if (typeof d[id] === 'string') $(id).value = d[id];
-  if (LEVELS[d.level]) document.querySelector(`[name=level][value=${d.level}]`).checked = true;
+  if (Number.isFinite(d.cap)) wanted.set(d);
   if (LIGHTS[d.light]) S.light = d.light;
   if (d.dia >= 60 && d.dia <= 150) S.dia = d.dia;
   const old = Array.isArray(d.works) ? d.works.filter((w) => w?.holes?.length).map((o) => { const w = revive(o); if (o.clean) Object.assign(w, { kept: w.holes, keptTitle: w.title }); return w; }) : [];
@@ -510,5 +530,5 @@ new IntersectionObserver(([e]) => (e.isIntersecting ? scene.start() : scene.stop
 new ResizeObserver(() => { scene.dirty = true; scene.wake(); paint(); }).observe($('view'));
 
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ motif: $('motif').value, words: $('words').value, wish: $('wish').value, tab: S.tab, level: level(), dia: S.dia, light: S.light, cur: S.cur, works: S.works.filter((w) => w.holes.length).map(plain) }));
+hot?.snapshot?.(() => ({ motif: $('motif').value, words: $('words').value, wish: $('wish').value, tab: S.tab, ...wanted.get(), dia: S.dia, light: S.light, cur: S.cur, works: S.works.filter((w) => w.holes.length).map(plain) }));
 if (hot?.ready) hot.ready((d) => start(d || {})); else start(hot?.data || {});

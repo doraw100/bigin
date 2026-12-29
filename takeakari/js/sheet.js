@@ -39,7 +39,7 @@ export class Sheet {
     holes.forEach((h) => {
       const c = COLORS[h.d], q = el('g', { class: this.only && this.only !== h.d ? 'dim' : '' });
       q.append(el('circle', { cx: h.x, cy: h.y, r: h.d === 2 ? 1 : h.d / 2 - 0.2, fill: c, 'fill-opacity': h.d === 2 ? 1 : 0.16, stroke: c, 'stroke-width': h.d === 2 ? 0 : 0.45 }));
-      if (h.d >= 6) { const t = el('text', { x: h.x, y: h.y, fill: c, 'font-size': h.d >= 14 ? 6 : h.d * 0.46 }); t.textContent = h.d; q.append(t); }
+      if (h.d >= 4) { const t = el('text', { x: h.x, y: h.y, fill: c, 'font-size': h.d >= 14 ? 6 : Math.max(2.6, h.d * 0.46) }); t.textContent = h.d; q.append(t); }
       g.append(q);
     });
     this.svg.replaceChildren(g);

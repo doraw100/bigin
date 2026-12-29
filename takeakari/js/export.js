@@ -1,6 +1,6 @@
 // 書き出し：A4 の型紙を画像(PNG)と SVG にする。PDF は pdf.js
 
-import { COLORS, SHEET } from './pdf.js';
+import { COLORS, SHEET, holeLabels, crossOf } from './pdf.js';
 import { tally } from './engine.js';
 
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif';
@@ -19,18 +19,19 @@ export function sheetCanvas(work, dpi = 300) {
     g.beginPath(); g.arc(x, y, d === 2 ? r : r - 0.17, 0, 7);
     if (d === 2) { g.fillStyle = c; g.fill(); return; }
     g.fillStyle = c + '24'; g.fill(); g.strokeStyle = c; g.lineWidth = 0.35; g.stroke();
-    const m = Math.min(1.3, r * 0.42);
+    const m = crossOf(d);
     line(x - m, y, x + m, y, 0.16, '#1a1a1a'); line(x, y - m, x, y + m, 0.16, '#1a1a1a');
-    if (d >= 6) text(String(d), x, y + r * 0.8, Math.min(3.2, d * 0.3), { bold: 1, center: 1, color: c });
   };
   g.strokeStyle = '#b8b8b8'; g.lineWidth = 0.15; g.strokeRect(ox, oy, W, H);
   g.setLineDash([2, 2]); line(SHEET.w / 2, oy, SHEET.w / 2, oy + H, 0.15, '#b8b8b8'); g.setLineDash([]);
   for (const h of holes) hole(ox + h.x, oy + h.y, h.d);
-  text(work.title || '竹あかりの型紙', 5, foot + 5, 4.2, { bold: 1, max: 100 });
-  text(`全部で ${holes.length} 穴${work.label ? `（${work.label}）` : ''}${work.bamboo ? `　竹の直径 ${work.bamboo}mm 用` : ''}`, 5, foot + 9.4, 2.7, { max: 100 });
+  holeLabels(holes).forEach((l, i) => text(l.t, ox + l.x, oy + l.y, l.size, { bold: 1, center: 1, color: COLORS[holes[i].d] }));
+  text(work.title || '竹あかりの型紙', 5, foot + 4.4, 4.2, { bold: 1, max: 100 });
+  text(`全部で ${holes.length} 穴${work.label ? `（${work.label}）` : ''}${work.bamboo ? `　竹の直径 ${work.bamboo}mm 用` : ''}`, 5, foot + 8.4, 2.7, { max: 100 });
   text('原寸で印刷し、この線が 5cm か定規で確認', 205, foot + 4.2, 2.7, { right: 1 });
+  text('数字はドリルの径（mm）。十字か点の中心に刃先を当てます', 205, foot + 13.4, 2.5, { right: 1 });
   let x = 5;
-  for (const { d, n } of tally(holes)) { hole(x + d / 2, foot + 17, d); x += d + 1.2; text(`${d}mm`, x, foot + 16.6, 2.4, { bold: 1 }); text(`×${n}`, x, foot + 20, 3, { bold: 1 }); x += 9.6; }
+  for (const { d, n } of tally(holes)) { hole(x + d / 2, foot + 17, d); x += d + 1.2; text(`${d}mm`, x, foot + 16.6, 2.4, { bold: 1 }); text(`×${n}`, x, foot + 20, 3, { bold: 1 }); x += 8.2; }
   line(155, foot + 9, 205, foot + 9, 0.3, '#000');
   for (let i = 0; i <= 5; i++) line(155 + i * 10, foot + 9 - (i % 5 ? 1.2 : 2.2), 155 + i * 10, foot + 9, 0.3, '#000');
   return cv;
