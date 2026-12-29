@@ -94,6 +94,9 @@ ${picture ? `添付した画像を、竹あかりの図案に描き起こして�
 ${avoid ? `前に出した案「${avoid}」とは、向き・姿・構図を変える。\n` : ''}穴は最大${cap}個。`;
 }
 
+/** 穴を並べたら形がくずれたときに、描き直してもらうための書き足し。keep = 残った輪郭の割合 */
+export const againNote = (title, keep) => `\n前に出した案${title ? `「${title}」` : ''}は、穴を並べると主役の輪郭の約${Math.max(1, Math.round((1 - keep) * 10))}割が欠け、何の絵か分からなくなりました。今度は、主役の輪郭を大きく単純な形で描き、線の長さの合計を前の7割以下にする。近い線は1本にまとめ、脇役と細部は省く。`;
+
 /** いまの図案をことばで直してもらう文。w: {title,idea,parts}、n: いまの穴の数、look: 絵を添えるか */
 export function revisePrompt({ work, ask, cap, hole, W, H, n, look }) {
   return `${rules(cap, W, H, hole)}

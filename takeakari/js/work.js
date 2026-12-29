@@ -4,7 +4,7 @@
 // 大きさや難易度を変えて並べ直しても、直したところが残るようにする。
 // 配列は書きかえずに新しく作り直す。こうしておくと、元に戻すための控えが軽くてすむ。
 
-import { CAP_KEEP, MIN_GAP, OLD_GAP, readCap, layout, scaleParts, check } from './engine.js';
+import { CAP_KEEP, MIN_GAP, OLD_GAP, readCap, layout, scaleParts, check, legible, LEGIBLE, CAP_MAX } from './engine.js';
 
 export const W = 200, H = 260; // 型紙の大きさ(mm)。A4 に、説明を添えて収まる
 const MARGIN = 4;
@@ -44,6 +44,27 @@ export function build(w) {
   const r = layout(same ? w.parts : scaleParts(w.parts, f), { W, H, cap: w.cap, minGap: w.gap, fixed: w.fixed.map((p) => toPaper(f, p)), erase: w.erase.map((p) => toPaper(f, p)) });
   w.holes = r.holes; w.dropped = r.dropped;
   return w;
+}
+/** 図案の形が、どれだけ残っているか(0〜1) */
+export function health(w) {
+  if (w.wellFor === w.holes && w.wellParts === w.parts) return w.well;
+  const f = frame(w);
+  w.wellFor = w.holes; w.wellParts = w.parts;
+  return (w.well = w.holes.length ? legible(scaleParts(w.parts, f), w.holes, { minGap: w.gap, erase: w.erase.map((p) => toPaper(f, p)) }) : 1);
+}
+export const broken = (w) => w.holes.length > 0 && w.fine !== w.holes && health(w) < LEGIBLE;
+/** 形がくずれた図案を直せる設定を、実際に並べて確かめてから返す。[{text, set}] を、変える量の少ない順に */
+export function remedies(w) {
+  const top = sizeRange(w)[1], out = [];
+  const works = (set) => { const t = build({ ...w, ...set }); return !broken(t); };
+  const caps = [1.25, 1.5, 2, 3, 5].map((k) => Math.min(CAP_MAX, Math.ceil((w.cap * k) / 10) * 10)).filter((c, i, a) => c > w.cap && a.indexOf(c) === i);
+  const cap = caps.find((c) => works({ cap: c }));
+  if (cap) out.push({ text: `穴の数を${cap}穴までにする`, set: { cap } });
+  const size = [0.35, 0.7, 1].map((k) => Math.floor(w.size + (top - w.size) * k)).find((v) => v >= w.size + 5 && works({ size: v }));
+  if (size) out.push({ text: '図案を大きくする', set: { size } });
+  if (w.bore > 0.75) { const bore = [1, 0.75].find((b) => b < w.bore && works({ bore: b })); if (bore) out.push({ text: bore === 1 ? '穴の大きさをもとに戻す' : '穴を小さめにする', set: { bore } }); }
+  if (!out.length && caps.length && top >= w.size + 5 && works({ cap: CAP_MAX, size: top })) out.push({ text: `図案を大きくして、${CAP_MAX}穴までにする`, set: { cap: CAP_MAX, size: top } });
+  return out;
 }
 /** 選べる大きさの範囲(%)。大きいほうは、紙からはみ出さないところまで */
 export function sizeRange(w) {

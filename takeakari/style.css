@@ -81,6 +81,8 @@ label output{float:right;font-weight:500;color:var(--soft);font-variant-numeric:
 .hint{font-size:14px;line-height:1.6;color:var(--soft)}
 .hint:empty{display:none}
 .alert{color:var(--alert)}
+.hurt{display:grid;gap:8px;padding:12px 14px;border:2px solid var(--alert);border-radius:10px}
+.hurt p:first-child{font-weight:700;color:var(--alert)}
 [role=tabpanel],#photo,#call,#askform,#knobs,#others{display:grid;gap:10px;border:0;margin:0;padding:0}
 #narrow{display:grid;gap:8px;justify-items:start}
 #knobs{gap:12px;padding-top:10px}
@@ -221,7 +223,7 @@ body:not([data-page=home]) .hero,[data-page=home] :is(.desk,.under,.switch,.tool
 #say{top:0}
 @media(max-width:679.98px){[data-page=home] .lamp{bottom:150px}.hero .row>*{flex:1 1 140px}.hero .main{flex-basis:100%}}
 @media(min-width:680px){.hero{padding:0 48px 40px;background:none;right:auto;width:min(420px,36vw)}.hero .row{flex-direction:column;align-items:flex-start}.hero .row>*{flex:none;min-width:230px}}
-#toast{position:fixed;z-index:9;left:50%;bottom:24px;translate:-50% 0;max-width:calc(100vw - 32px);padding:10px 18px;border-radius:24px;background:var(--ink);color:var(--dark);font-weight:700;font-size:15px;line-height:1.4;pointer-events:none}
+#toast{position:fixed;z-index:9;left:50%;top:calc(var(--bar) + 12px);translate:-50% 0;width:max-content;max-width:calc(100vw - 32px);padding:10px 18px;border-radius:24px;background:var(--ink);color:var(--dark);font-weight:700;font-size:15px;line-height:1.4;pointer-events:none}
 claude-header .busy{position:relative}
 claude-header .busy::after{content:"";position:absolute;top:9px;right:6px;width:8px;height:8px;border-radius:50%;background:#ffc46b;vertical-align:2px}
 @media(min-width:1100px){

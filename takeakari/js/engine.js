@@ -348,7 +348,8 @@ function fillSpan(T, a, b, lambda) {
   const g = lambda * ideal;
   const guess = Math.round((len - (T.d[a] + T.d[b]) / 2 - g) / (d + g));
   let best = null;
-  for (let n = Math.max(0, guess - 2); n <= Math.max(0, guess) + 1; n++) {
+  // 曲がりの多い線では、長さから見積もった数だと間隔が足りない。入る数が見つかるまで減らしていく
+  for (let n = Math.max(0, guess) + 1; n >= 0 && (!best || n >= guess - 2); n--) {
     let lo = 0, hi = Math.max(1, len / 2), got = march(T, a, b, n, 0);
     if (!got) continue;
     if (n) for (let k = 0; k < 22; k++) {
@@ -734,4 +735,30 @@ export function check(holes, opt) {
     }
   });
   return bad;
+}
+
+/**
+ * 図案の形が、穴になっても残っているかを測る。
+ * 主役(大事な順に、線の長さで全体の半分まで)の下絵のうち、そばに穴がある割合(0〜1)を返す。
+ * 輪郭が欠けたり、間があきすぎたりすると下がる。線どうしが近くてつぶれて見えることまでは分からない。
+ */
+export const LEGIBLE = 0.8; // これを下回ると、何の絵か分からなくなる(実際の図案で確かめた値)
+export function legible(parts, holes, opt = {}) {
+  const min = opt.minGap ?? MIN_GAP, list = prepare(parts), rows = [], pitch = (d) => d + idealGap(d, min);
+  const close = (x, y) => { let e = Infinity; for (const h of holes) e = Math.min(e, hyp(h.x - x, h.y - y) - 0.65 * pitch(h.d)); return e <= 0; };
+  list.forEach((p, i) => {
+    if (p.k === 'scatter') return;
+    const n = p._tf.length, avg = p._mm.reduce((a, b) => a + b, 0) / p._mm.length;
+    let len = 0, on = 0;
+    const see = (x, y, w) => { for (const t of p._tf) { const [X, Y] = t.f(x, y); if (opt.erase?.some((e) => hyp(e.x - X, e.y - Y) < e.r + pitch(avg) * 0.65)) continue; len += w; if (close(X, Y)) on += w; } }; // 自分で消したところは数えない
+    if (p.k === 'line') for (const t of p._tracks) for (let k = 0; k < t.x.length; k += 8) see(t.x[k], t.y[k], 8 * STEP);
+    else if (p.k === 'hole') for (const q of pointsOf(p)) { if (Array.isArray(q)) see(num(q[0]), num(q[1]), 8); }
+    else if (p.k === 'ring') { const rx = Math.abs(num(p.rx, num(p.r))), ry = Math.abs(num(p.ry, num(p.r, rx))), rot = (num(p.rot) * Math.PI) / 180; for (let k = 0; k < 36; k++) { const a = Math.cos((k * Math.PI) / 18) * rx, b = Math.sin((k * Math.PI) / 18) * ry; see(num(p.cx) + a * Math.cos(rot) - b * Math.sin(rot), num(p.cy) + a * Math.sin(rot) + b * Math.cos(rot), (Math.PI * (rx + ry)) / 36); } }
+    else for (const t of p._poly) for (let k = 0; k < t.x.length; k += 2) { len += 2 * n; if (holes.some((h) => h.part === i)) on += 2 * n; }
+    if (len) rows.push({ len, on });
+  });
+  const total = rows.reduce((a, r) => a + r.len, 0);
+  let sum = 0, on = 0;
+  for (const r of rows) { if (sum >= total / 2) break; sum += r.len; on += r.on; }
+  return sum ? on / sum : 1;
 }

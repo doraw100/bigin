@@ -106,6 +106,7 @@
     <section id="work" aria-labelledby="workhead">
       <h2 id="workhead" class="hide">いまの図案</h2>
       <div class="named"><label for="title" class="hide">作品名</label><input type="text" id="title" maxlength="24" autocomplete="off" placeholder="作品名"><button type="button" class="total" data-open="d-info"><span><b id="total">0</b>穴</span><small>くわしく</small></button></div>
+      <div class="hurt" id="hurt" role="status" hidden><p id="hurttext"></p><p class="hint" id="hurtnext"></p><div class="row" id="cures"></div></div>
       <p class="alert" id="warn" hidden></p>
       <div class="row two"><button type="button" class="main" id="saver" data-open="d-save">型紙を保存</button><button type="button" id="keep">作品棚に入れる</button></div>
       <div class="edits" role="group" aria-label="直す"><button type="button" id="open-ask" data-open="d-ask">ことばで直す</button><button type="button" data-open="d-knobs">大きさと穴</button><button type="button" data-open="d-lamp">竹と光</button><button type="button" id="byhand">1穴ずつ直す</button></div>
@@ -122,7 +123,7 @@
 
 <dialog id="d-guide" aria-labelledby="d-guide-t">
   <header><h2 id="d-guide-t">穴の大きさによる見え方</h2><button type="button" class="shut">閉じる</button></header>
-  <p class="hint">同じ絵を、いま選んでいる穴の数までで並べた見本です。</p>
+  <p class="hint">同じ題材を、いま選んでいる穴の数までで並べた見本です。大きい穴や少ない穴では、形を単純にして描きます。</p>
   <div class="compare" id="compare"></div>
 </dialog>
 <dialog id="d-info" aria-labelledby="d-info-t">
@@ -145,6 +146,7 @@
   <header><h2 id="d-knobs-t">大きさと穴</h2><button type="button" class="shut">閉じる</button></header>
   <fieldset id="knobs">
     <legend class="hide">大きさと穴</legend>
+    <p class="alert" id="hurt2" hidden></p>
     <div id="narrow" hidden><p class="hint">この作品は、前の狭い間隔（3mm以上）のままです。割れにくいように広げると、穴の数や形が少し変わります。</p><button type="button" id="widen">穴の間隔を広げる</button></div>
     <div class="field"><label for="size">図案の大きさ <output id="sizeout" for="size"></output></label><input type="range" id="size" min="40" max="100" step="1" value="100"></div>
     <div class="field"><label for="many2">穴の数 <output id="many2out" for="many2"></output></label><input type="range" id="many2"></div>

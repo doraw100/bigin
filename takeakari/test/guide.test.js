@@ -10,7 +10,7 @@ test('見くらべの見本は、どの穴の数でも上限と説明の径を�
       const h = guideHoles(s.id, cap);
       assert.ok(h.length <= cap && h.length >= 38, `${s.id} ${cap} ${h.length}穴`);
       assert.ok(h.every((o) => o.d >= lo && o.d <= hi && o.x > 0 && o.x < 200 && o.y > 0 && o.y < 260), `${s.id} ${cap}`);
-      assert.ok(guideText(cap));
+      assert.ok(guideText(cap, s.id));
     }
   }
 });

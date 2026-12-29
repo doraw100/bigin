@@ -1,12 +1,12 @@
 // 画面のまとめ役。押されたことを図案(work.js)に伝え、舞台(scene.js / sheet.js)と操作欄を描き直す
 
 import { MIN_GAP, CAP_MIN, CAP_MAX, CAP_STEP, CAP_FIRST, check, tally } from './engine.js';
-import { W, H, makeWork, build, boxOf, fullBox, frontWidth, fitFront, sizeRange, changeHole, moveHole, removeHole, addHole, remember, undo, redo, revive, widen } from './work.js';
+import { W, H, makeWork, build, boxOf, fullBox, frontWidth, fitFront, sizeRange, changeHole, moveHole, removeHole, addHole, remember, undo, redo, revive, widen, health, broken, remedies } from './work.js';
 import { Scene } from './scene.js';
 import { Sheet } from './sheet.js';
 import { LIGHTS, drawFlat, drawBamboo } from './glow.js';
 import { SAMPLES } from './samples.js';
-import { DIRECTIONS, REDRAWS, POLISH, designPrompt, revisePrompt, draw, sorry, gone } from './ai.js';
+import { DIRECTIONS, REDRAWS, POLISH, designPrompt, againNote, revisePrompt, draw, sorry, gone } from './ai.js';
 import { maskOf, thickness, traceParts, readImage, sizedSvg, textImage, dotText } from './trace.js';
 import { templatePdf, COLORS } from './pdf.js';
 import { sheetCanvas, sheetSvg, saveFile, saveSorry } from './export.js';
@@ -173,7 +173,7 @@ function paintStrip() {
     const b = $(`case${i}`), cv = b.firstChild, on = i === S.cur, r = cv.getBoundingClientRect(), k = Math.min(2, devicePixelRatio || 1), cw = Math.round(r.width * k), ch = Math.round(r.height * k);
     b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
     b.classList.toggle('busy', !!w.ctl);
-    b.lastChild.textContent = w.state === 'thinking' && !w.holes.length ? '考え中' : w.label || w.title || `案${i + 1}`;
+    b.lastChild.textContent = w.state === 'thinking' && !w.holes.length ? '考え中' : (!w.ctl && broken(w) ? 'くずれ・' : '') + (w.label || w.title || `案${i + 1}`);
     const was = thumbs.get(cv), holes = w.holes.length ? w.holes : w.ctl ? WAITING : NONE;
     if (cw && (was?.holes !== holes || was.light !== S.light || cv.width !== cw || cv.height !== ch)) { cv.width = cw; cv.height = ch; drawFlat(cv, { holes, W, H, light: S.light, bg: '#0a1412', fit: w.holes.length > 8 ? 8 : 0, room: w.size < 100 ? fullBox(w) : null }); thumbs.set(cv, { holes, light: S.light }); }
   });
@@ -204,9 +204,10 @@ function paintWork() {
   if (sheet.only && !list.some((t) => t.d === sheet.only)) sheet.only = 0;
   $('drills').replaceChildren(...list.map(({ d, n: m }) => el('li', {}, el('button', { type: 'button', style: `--c:${COLORS[d]};--d:${d}`, 'aria-pressed': String(sheet.only === d), 'aria-label': `${d}mmの穴が${m}個`, onclick: () => only(d) }, el('i'), el('span', {}, `${d}mm`), el('b', {}, m)))));
   $('drillhint').hidden = !n;
-  const bad = check(w.holes, { W, H, cap, minGap: w.gap }).length, less = w.dropped && !busy;
+  const bad = check(w.holes, { W, H, cap, minGap: w.gap }).length, hurt = !busy && broken(w), less = w.dropped && !busy && !hurt;
   $('warn').hidden = !(bad || less);
   $('warn').textContent = bad ? '近すぎる穴か、多すぎる穴があります。「図案の大きさ」を動かすと並べ直します。' : `穴の数に収めるため、後ろの部品を${w.dropped}個省きました。図案を大きくするか、穴の数の上限を上げると戻ります。`;
+  paintHurt(w, busy);
   $('knobs').disabled = busy || !n;
   $('narrow').hidden = w.gap >= MIN_GAP;
   for (const id of ['pdf', 'png', 'svg', 'photoout', 'keep', 'saver', 'byhand', 'send', 'polish']) $(id).disabled = busy || !n;
@@ -225,6 +226,25 @@ function paintWork() {
   for (const r of document.getElementsByName('light')) r.checked = r.value === S.light;
   $('go').textContent = S.making ? '止める' : S.tab === 'photo' ? 'Claudeに描き起こしてもらう' : $('motif').value.trim() ? '図案を3つ考えてもらう' : 'おまかせで3つ考えてもらう';
   $('go').classList.toggle('main', !S.making);
+}
+/** 形がくずれた図案では、そう伝えて、直る設定を提案する */
+function paintHurt(w, busy) {
+  const hurt = !busy && broken(w), box = $('hurt');
+  box.hidden = $('hurt2').hidden = !hurt;
+  if (!hurt) { box.of = null; return; }
+  const part = `主役の輪郭の約${Math.max(1, Math.round((1 - health(w)) * 10))}割が欠けて`, text = health(w) < 0.6 ? `形がくずれています。${part}いて、このままでは何の絵か伝わりません。` : `形がくずれているかもしれません。${part}います。`;
+  $('hurttext').textContent = $('hurt2').textContent = text;
+  if (box.of === w.holes) return;
+  box.of = w.holes; $('cures').replaceChildren(); $('hurtnext').textContent = '直せる設定を調べています。';
+  clearTimeout(paintHurt.timer);
+  paintHurt.timer = setTimeout(() => { // つまみを動かしている間は、調べるのを待つ
+    if (box.of !== w.holes) return;
+    const list = remedies(w).map(({ text: t, set }) => el('button', { type: 'button', onclick: () => { edit((q) => build(Object.assign(q, set))); say('設定を変えて並べ直しました'); } }, t));
+    if (w.again) list.push(el('button', { type: 'button', onclick: () => $('another').click() }, 'Claudeに描き直してもらう'));
+    list.push(el('button', { type: 'button', onclick: () => { w.fine = w.holes; paint(); } }, 'このままでよい'));
+    $('hurtnext').textContent = list.length > 1 ? '次のどれかで直せます。' : '題材を単純にするか、穴の数を増やして作り直してください。';
+    $('cures').replaceChildren(...list);
+  }, 350);
 }
 function only(d) { const on = sheet.highlight(d); if (on) see('sheet'); else paint(); }
 function see(v) { S.view = v; paint(); if (v === 'sheet') requestAnimationFrame(paintStage); }
@@ -285,13 +305,22 @@ async function create(jobs, base, images) {
   replaceWorks(set);
   Object.assign(S, { making: true, follow: true, view: 'light', live: null });
   faceFront(); toStage();
-  set.forEach((w, i) => { w.again = (avoid) => request(w, jobs[i].ask(avoid), { images, wait: 'Claudeが構図を考えています' }); });
+  set.forEach((w, i) => { w.again = async (avoid) => {
+    const text = jobs[i].ask(avoid), ok = await request(w, text, { images, wait: 'Claudeが構図を考えています' });
+    if (!ok || !broken(w)) return ok;
+    // 並べたら形がくずれた。一度だけ、理由を伝えて描き直してもらい、よいほうを残す
+    const first = { title: w.title, idea: w.idea, parts: w.parts }, keep = health(w);
+    const more = await request(w, text + againNote(w.title, keep), { images, wait: '形がくずれたので、もう一度描き直しています' });
+    if (!more || health(w) < keep) { Object.assign(w, first, { state: 'ready', note: '' }); build(w); paint(); }
+    return true;
+  }; });
   const done = await Promise.all(set.map((w) => w.again()));
   S.making = false;
   const n = done.filter(Boolean).length;
   if (S.works === set && set.every((w) => w.stopped) && S.prev) { swapBack(); S.prev = null; } // 何も届かないうちに止めたら、元の案に戻す
   else if (S.works === set && set[S.cur].state === 'error' && n) S.cur = done.indexOf(true);
-  if (n) say(`図案が${n}つできました`);
+  const bad = set.filter((w) => broken(w)).length;
+  if (n) say(!bad ? `図案が${n}つできました` : bad < n ? `図案が${n}つできました。${bad}つは形がくずれています` : '形がくずれてしまいました。直し方を提案します');
   paint();
 }
 const toStage = () => go('work'); // 図案の画面へ
@@ -480,12 +509,12 @@ const faces = (id) => { for (const s of SIZES) drawFlat($(`${id}-${s.id}`), { ho
 const paintCompare = () => faces('big');
 function paintGuide() {
   const { cap } = wanted();
-  $('manyout').textContent = `${cap}穴まで`; $('many').setAttribute('aria-valuetext', `${cap}穴まで`); $('guidetext').textContent = guideText(cap);
+  $('manyout').textContent = `${cap}穴まで`; $('many').setAttribute('aria-valuetext', `${cap}穴まで`); $('guidetext').textContent = guideText(cap, wanted().hole);
   faces('guide'); paintIdeas();
 }
 const reshape = () => { clearTimeout(reshape.timer); reshape.timer = setTimeout(() => { if (S.tab === 'photo' && photo.file) retrace(); if (S.tab === 'text') letters(); }, 120); };
 $('many').addEventListener('input', () => { turn = 0; paintGuide(); reshape(); });
-$('guide').addEventListener('change', () => { turn = 0; paintIdeas(); reshape(); });
+$('guide').addEventListener('change', () => { turn = 0; paintGuide(); reshape(); });
 $('look').addEventListener('click', () => go('work'));
 $('widen').addEventListener('click', () => { edit(widen); say('穴の間隔を広げました'); });
 $('dia').addEventListener('input', (e) => { S.dia = +e.target.value; paint(); });
@@ -580,7 +609,7 @@ function paintShelf(list) {
 
 /* ---------- はじまり ---------- */
 
-const plain = (w) => { const { ctl, again, undo: u, redo: r, box, boxFor, boxGap, kept, keptTitle, state, note, wait, t0, stopped, ...o } = w; return { ...o, clean: kept === w.holes }; };
+const plain = (w) => { const { ctl, again, undo: u, redo: r, box, boxFor, boxGap, well, wellFor, wellParts, fine, kept, keptTitle, state, note, wait, t0, stopped, ...o } = w; return { ...o, clean: kept === w.holes }; };
 function start(d) {
   for (const id of ['motif', 'words', 'wish']) if (typeof d[id] === 'string') $(id).value = d[id];
   if (Number.isFinite(d.cap)) $('many').value = d.cap;
