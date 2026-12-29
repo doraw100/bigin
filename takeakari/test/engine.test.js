@@ -76,6 +76,22 @@ test('多すぎるときは間隔を広げ、それでも多ければ後ろの�
   }
 });
 
+test('部品がひとつ入りきらなくても、穴だけが寂しく残らない', () => {
+  const o = { ...S, cap: 60 }, turn = (h, n) => { const c = Math.cos((2 * Math.PI) / n), s = Math.sin((2 * Math.PI) / n); return [100 + (h.x - 100) * c - (h.y - 92) * s, 92 + (h.x - 100) * s + (h.y - 92) * c]; };
+  // 花火：芯 1 + 光の筋 5 点×12 方向 = 61 で、上限をひとつだけ超える
+  const fire = [{ k: 'hole', at: [[100, 92, 15]] }, { k: 'hole', at: [[100, 73, 4], [101, 63, 6], [102.5, 51, 8], [104, 37, 12], [106, 23, 4]], spin: { n: 12, cx: 100, cy: 92 } }];
+  const r = layout(fire, o), rays = r.holes.filter((h) => h.part === 1);
+  ok(r, o);
+  assert.equal(rays.length, 48);
+  assert.ok(rays.every((h) => { const [x, y] = turn(h, 12); return rays.some((g) => g.d === h.d && Math.hypot(g.x - x, g.y - y) < 0.1); }), '回転の形は崩れない');
+  // 入らなかった絵(b)の目(c)だけが宙に浮かず、離れたところの星(d)は入る
+  const at = Array.from({ length: 56 }, (_, i) => [20 + (i % 8) * 14, 100 + Math.floor(i / 8) * 14, 4]);
+  const q = layout([{ k: 'hole', at: [[100, 30, 15], [60, 30, 8]] }, { k: 'line', d: 'M20 60 H180', mm: 4 }, { k: 'hole', at }, { k: 'hole', at: [[69, 149, 2]] }, { k: 'hole', at: [[185, 240, 6]] }], o), has = (i) => q.holes.some((h) => h.part === i);
+  ok(q, o);
+  assert.deepEqual([0, 1, 2, 3, 4].map(has), [true, true, false, false, true]);
+  assert.equal(q.dropped, 2);
+});
+
 test('手で置いた穴は残り、消した場所には置かない', () => {
   const line = { k: 'line', d: 'M20 100 H180', mm: 6 }, fixed = [{ x: 100, y: 130, d: 15 }], erase = [{ x: 60, y: 100, r: 12 }];
   const r = layout([line], { ...S, cap: 120, fixed, erase });

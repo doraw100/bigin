@@ -19,6 +19,14 @@ test('見本は、難易度の上限と穴の決まりを守っている', () =>
   }
 });
 
+test('見本の難易度を下げても、絵が寂しくならない', () => {
+  for (const s of SAMPLES) for (const level of ['easy', 'normal']) {
+    const w = build(makeWork({ ...structuredClone(s), level }));
+    good(w);
+    assert.ok(!w.dropped || w.holes.length >= capOf(w) * 0.7, `${s.title} ${level} ${w.holes.length}穴`);
+  }
+});
+
 test('大きさ・穴の大きさ・難易度を変えても、決まりを守る', () => {
   const w = fish(), full = boxOf(w.holes);
   for (const size of [40, 55, 80, sizeRange(w)[1]]) for (const bore of [0.75, 1, 1.3]) { Object.assign(w, { size, bore }); build(w); good(w); assert.ok(w.holes.length > 20); }

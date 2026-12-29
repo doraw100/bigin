@@ -541,10 +541,10 @@ function placeScatter(board, part, index, lambda) {
   return count;
 }
 
-function placeHoles(board, part, index) {
+const pointsOf = (part) => (Array.isArray(part.at) ? (Array.isArray(part.at[0]) ? part.at : [part.at]) : [[part.x, part.y]]);
+function placeHoles(board, part, index, take = Infinity) {
   let count = 0;
-  const list = Array.isArray(part.at) ? (Array.isArray(part.at[0]) ? part.at : [part.at]) : [[part.x, part.y]];
-  for (const p of list) {
+  for (const p of pointsOf(part).slice(0, take)) {
     if (!Array.isArray(p)) continue;
     let k = DRILLS.indexOf(snap(num(p[2], part._mm[0])));
     // ぶつかるときは、ひとまわり小さいドリルで試す
@@ -626,7 +626,8 @@ function prepare(parts) {
   return list;
 }
 
-function run(list, opt, lambda, upto) {
+// はじめの upto 個の部品を、間隔 lambda 倍で並べる。extra は、そのあとに足す部品 {i, lam, take(点の数)}
+function run(list, opt, lambda, upto, extra = []) {
   const board = new Board(opt), used = [];
   for (const h of opt.fixed || []) { // 手で置いた穴。縮小などで近づきすぎたら、小さい径にするか省く
     if (board.holes.length >= opt.cap) break;
@@ -637,16 +638,18 @@ function run(list, opt, lambda, upto) {
       break;
     }
   }
-  for (let i = 0; i < upto; i++) {
+  const place = (i, lam, take) => {
     const p = list[i];
     let n = 0;
-    if (p.k === 'line') for (const t of p._tracks) n += placeLine(board, t, p, i, lambda);
-    else if (p.k === 'ring') n = placeRing(board, p, i, lambda);
-    else if (p.k === 'fill') n = placeFill(board, p, i, lambda);
-    else if (p.k === 'scatter') n = placeScatter(board, p, i, lambda);
-    else if (p.k === 'hole') n = placeHoles(board, p, i);
-    used.push(n);
-  }
+    if (p.k === 'line') for (const t of p._tracks) n += placeLine(board, t, p, i, lam);
+    else if (p.k === 'ring') n = placeRing(board, p, i, lam);
+    else if (p.k === 'fill') n = placeFill(board, p, i, lam);
+    else if (p.k === 'scatter') n = placeScatter(board, p, i, lam);
+    else if (p.k === 'hole') n = placeHoles(board, p, i, take);
+    return n;
+  };
+  for (let i = 0; i < upto; i++) used.push(place(i, lambda));
+  for (const e of extra) used[e.i] = place(e.i, e.lam, e.take);
   return { holes: board.holes, used };
 }
 
@@ -655,13 +658,15 @@ function run(list, opt, lambda, upto) {
  * opt: { W, H, cap, minGap, fixed:[{x,y,d}] 手で置いた穴, erase:[{x,y,r}] 手で消した場所 }
  * 上限を超えるときは、間隔を広げるか、後ろの部品(脇役)を省く。
  * 広げすぎると線が途切れて見えるので、「広げ具合」と「省く数」の釣り合いがいちばんよいところを選ぶ。
+ * 大きな部品がひとつ入らないために、その後ろまで全部消えて寂しくなるときは、残りを大事な順に、入るだけ足す。
  */
 export function layout(parts, opt) {
   const o = { minGap: MIN_GAP, cap: 180, ...opt };
   const list = prepare(parts), all = list.length;
+  const lonely = (n) => Math.max(0, 0.7 - n / o.cap); // 上限の 7 割に、どれだけ足りないか
   let best = null;
   for (let upto = all; upto >= 1; upto--) {
-    const cost = (lam) => (lam - 1) * 2.4 + (all - upto) * 0.13;
+    const cost = (lam, n = o.cap) => (lam - 1) * 2.4 + (all - upto) * 0.13 + (upto < all ? lonely(n) * 20 : 0);
     if (best && cost(1) >= best.cost) break;
     let r = run(list, o, 1, upto), lam = 1;
     if (r.holes.length > o.cap) {
@@ -673,11 +678,29 @@ export function layout(parts, opt) {
         if (q.holes.length <= o.cap) { hi = mid; if (q.holes.length >= r.holes.length) { r = q; lam = mid; } } else lo = mid;
       }
     }
-    if (!best || cost(lam) < best.cost) best = { holes: r.holes, used: r.used, lam, upto, cost: cost(lam) };
+    const c = cost(lam, r.holes.length);
+    if (!best || c < best.cost) best = { holes: r.holes, used: r.used, lam, upto, cost: c };
   }
   if (!best) best = { ...run([], o, 1, 0), lam: 1, upto: 0 };
+  const extra = [], few = () => lonely(best.holes.length) > 0, gone = [];
+  const whole = best.upto < all && few() ? run(list, o, 1, all).holes : []; // 省かずに並べたら、どこに来るか
+  for (let i = best.upto; i < all && few(); i++) {
+    const p = list[i], sets = p._tf.length, room = Math.floor((o.cap - best.holes.length) / sets), tries = [], own = whole.filter((h) => h.part === i);
+    if (own.length && gone.some((g) => own.every((h) => h.x > g[0] - 9 && h.y > g[1] - 9 && h.x < g[2] + 9 && h.y < g[3] + 9))) continue; // 入らなかった輪郭の中の細部(目や模様)だけが、宙に浮かないように
+    if (p.k === 'hole') { // 点の集まりは、回転や反転の形を崩さないよう、どの写しからも同じだけ点を減らす
+      const n = pointsOf(p).length;
+      if (room >= n || (room && sets > 1)) tries.push({ i, lam: best.lam, take: Math.min(n, room) });
+    } else for (const lam of [best.lam, 1.15, 1.3, 1.5, 1.7, 1.9, 2.1, 2.35, 2.6, 3.2, 4.5, 6.5, 9]) if (lam >= best.lam && (lam < 3 || best.holes.length < o.cap * 0.35)) tries.push({ i, lam }); // 3 倍より広げるのは、ほとんど何もないときだけ
+    for (const e of tries) {
+      const r = run(list, o, best.lam, best.upto, [...extra, e]);
+      if (r.holes.length > o.cap) continue;
+      if (r.used[i]) { extra.push(e); best = { ...best, holes: r.holes, used: r.used }; }
+      break;
+    }
+    if (own.length && extra.at(-1)?.i !== i) gone.push([Math.min(...own.map((h) => h.x)), Math.min(...own.map((h) => h.y)), Math.max(...own.map((h) => h.x)), Math.max(...own.map((h) => h.y))]);
+  }
   const holes = best.holes.map((h) => ({ x: Math.round(h.x * 100) / 100, y: Math.round(h.y * 100) / 100, d: h.d, part: h.part }));
-  return { holes, spread: best.lam, dropped: all - best.upto, used: best.used };
+  return { holes, spread: best.lam, dropped: all - best.upto - extra.length, used: Array.from({ length: all }, (_, i) => best.used[i] || 0) };
 }
 
 // ドリル径ごとの数(大きい順)
