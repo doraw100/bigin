@@ -116,8 +116,16 @@
 
 <section id="shelf">
   <h2>作品棚</h2>
+  <p class="hint" id="who"></p>
   <p class="alert" id="shelfnote" role="status" hidden></p>
-  <div id="empty"><canvas width="220" height="330" aria-hidden="true"></canvas><p>まだ何もありません。気に入った図案は「作品棚に入れる」で残せます。次に開いたときも、続きから直せます。</p></div>
+  <div id="loose" class="row" hidden><p id="loosetext"></p><button type="button" id="gather">共通の棚へ移す</button></div>
+  <div id="finder" hidden>
+    <div class="find"><input type="text" id="find" autocomplete="off" enterkeyhint="search" aria-label="名前や分類でさがす" placeholder="名前や分類でさがす"><select id="sort" aria-label="並び順"><option value="new">新しい順</option><option value="name">名前の順</option><option value="few">穴の少ない順</option><option value="many">穴の多い順</option></select></div>
+    <div id="groups" role="group" aria-label="分類でしぼる"></div>
+  </div>
+  <p class="hint" id="trashnote" hidden>ゴミ箱の作品は、消すまで残ります。「戻す」で棚に戻せます。</p>
+  <p class="hint" id="none" hidden>あてはまる作品はありません。</p>
+  <div id="empty"><canvas width="220" height="330" aria-hidden="true"></canvas><p>まだ何もありません。気に入った図案は「作品棚に入れる」で残せます。</p></div>
   <ul id="items"></ul>
 </section>
 
@@ -177,8 +185,18 @@
 
 <dialog id="d-keep" aria-labelledby="d-keep-t">
   <header><h2 id="d-keep-t">作品棚に入れる</h2><button type="button" class="shut">閉じる</button></header>
-  <p>この図案は、作品棚から開いて直したものです。</p>
+  <p id="keepnote"></p>
   <div class="row"><button type="button" class="main" id="keepcopy">別の作品として入れる</button><button type="button" id="keepover">元の作品に上書きする</button></div>
+</dialog>
+
+<dialog id="d-tidy" aria-labelledby="d-tidy-t">
+  <header><h2 id="d-tidy-t">作品を整理する</h2><button type="button" class="shut">閉じる</button></header>
+  <form>
+    <div class="field"><label for="t-name">作品名</label><input type="text" id="t-name" maxlength="24" autocomplete="off"></div>
+    <div class="field"><b id="t-gl">分類</b><div id="t-groups" class="chips" role="group" aria-labelledby="t-gl"></div></div>
+    <div class="field"><label for="t-new">新しい分類をつくる</label><input type="text" id="t-new" maxlength="20" autocomplete="off" placeholder="例：夏祭り"></div>
+    <div class="row two"><button type="submit" class="main">保存する</button><button type="button" id="t-trash">ゴミ箱に入れる</button></div>
+  </form>
 </dialog>
 
 <p id="toast" aria-hidden="true" hidden></p>

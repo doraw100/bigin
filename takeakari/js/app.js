@@ -10,7 +10,7 @@ import { DIRECTIONS, REDRAWS, POLISH, designPrompt, againNote, revisePrompt, dra
 import { maskOf, thickness, traceParts, readImage, sizedSvg, textImage, dotText } from './trace.js';
 import { templatePdf, COLORS } from './pdf.js';
 import { sheetCanvas, sheetSvg, saveFile, saveSorry } from './export.js';
-import { openShelf } from './store.js';
+import { openShelf, arrange, groupsOf, freshId } from './store.js';
 import { SIZES, guideHoles, guideText, fitSizes } from './guide.js';
 import { ideasFor } from './ideas.js';
 
@@ -50,7 +50,7 @@ addEventListener('popstate', (e) => go(PAGES.includes(e.state?.page) ? e.state.p
 for (const b of document.querySelectorAll('[data-go]')) b.addEventListener('click', () => go(b.dataset.go));
 
 let opener = null; // ポップアップを開いたボタン
-const FULL = ['d-guide', 'd-save', 'd-keep']; // うしろを暗くするもの。ほかは、竹を見ながら使う
+const FULL = ['d-guide', 'd-save', 'd-keep', 'd-tidy']; // うしろを暗くするもの。ほかは、竹を見ながら使う
 function shut() { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); }
 function pop(id, by) {
   shut();
@@ -218,8 +218,8 @@ function paintWork() {
   $('narrow').hidden = w.gap >= MIN_GAP;
   for (const id of ['pdf', 'png', 'svg', 'photoout', 'keep', 'saver', 'byhand', 'send', 'polish']) $(id).disabled = busy || !n;
   $('another').hidden = !w.again || w.state === 'error'; $('another').disabled = busy;
-  const same = w.sid && w.kept === w.holes && w.keptTitle === w.title;
-  $('keep').textContent = same ? '作品棚に入れました' : w.sid ? '作品棚を更新する' : '作品棚に入れる';
+  const held = shelf ? !!kin(w) : !!w.sid, same = held && w.kept === w.holes && w.keptTitle === w.title;
+  $('keep').textContent = same ? '作品棚に入れました' : held ? '作品棚を更新する' : '作品棚に入れる';
   if (same) $('keep').disabled = true;
   if (n) { const [lo, hi] = sizeRange(w); $('size').min = lo; $('size').max = hi; }
   $('size').value = w.size;
@@ -570,56 +570,118 @@ if (inClaude) window.claude.use('downloads').catch(() => null).then((d) => { if 
 
 /* ---------- 作品棚 ---------- */
 
-let shelf = null;
-let stock = [], stocked = false; // 作品棚の中身と、読み終えたか
+let shelf = null, onShelf = [], rights = { may: null, signed: true, loose: 0 };
+let stock = [], stocked = false; // ホームで灯せる作品と、棚を読み終えたか
+const look = { find: '', group: 'all', sort: 'new' }; // 棚の見せ方
 const SHOWN = SAMPLES.map((s) => build(makeWork({ ...s, label: s.title, sample: true })));
 const ready = () => { if (stocked) return; stocked = true; if (document.body.dataset.page === 'home' && !S.show) pickShow(); };
 const cards = new Map();
 drawBamboo($('empty').firstChild, { holes: [], W: 140, H: 180, dia: 90, power: 0.12 });
+const kin = (w) => (w.sid ? onShelf.find((o) => o.id === w.sid && !o.gone) : null); // この図案のもとになった、棚の作品
+const mine = (o) => o.place === 'here' || rights.may !== false; // この人が直せる作品か
 async function keep(copy) {
-  const w = now(), id = (!copy && w.sid) || Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const w = now(), old = copy ? null : kin(w);
   if (!shelf) { told('作品棚を開いているところです。少し待ってから、もう一度押してください。', 'keep'); return; }
   $('keep').disabled = true;
-  try { await shelf.put(id, { ...w, dia: S.dia, light: S.light }); Object.assign(w, { sid: id, kept: w.holes, keptTitle: w.title }); told(''); say('作品棚に入れました'); }
-  catch (e) { console.warn(e); told('作品棚に入れられませんでした。通信を確かめて、もう一度押してください。', 'keep'); }
+  try {
+    const r = await shelf.put(old?.id || freshId(), { ...w, group: (old || kin(w))?.group, star: !!old?.star, dia: S.dia, light: S.light });
+    Object.assign(w, { sid: r.id, sidAt: r.at, kept: w.holes, keptTitle: w.title }); told(''); say(r.place === 'all' ? '共通の作品棚に入れました' : 'この端末の作品棚に入れました');
+  } catch (e) { console.warn(e); told('作品棚に入れられませんでした。通信を確かめて、もう一度押してください。', 'keep'); }
   paint();
 }
-$('keep').addEventListener('click', () => (now().sid ? pop('d-keep', $('keep')) : keep()));
+$('keep').addEventListener('click', () => {
+  const o = kin(now());
+  if (!o) { keep(); return; }
+  $('keepnote').textContent = !mine(o) ? '共通の棚の作品は、見るだけです。別の作品として、この端末に残せます。' : now().sidAt && o.at !== now().sidAt ? '開いたあとに、ほかの人がこの作品を直しています。上書きすると、その直しは消えます。' : 'この図案は、作品棚から開いて直したものです。';
+  $('keepover').hidden = !mine(o); pop('d-keep', $('keep'));
+});
 $('keepcopy').addEventListener('click', () => { shut(); keep(true); });
 $('keepover').addEventListener('click', () => { shut(); keep(); });
 const shelfNote = (t) => { $('shelfnote').textContent = t; $('shelfnote').hidden = !t; };
 function openWork(o) {
   const w = revive({ ...o, label: o.title, state: 'ready' });
-  Object.assign(w, { sid: o.id, kept: w.holes, keptTitle: w.title });
+  Object.assign(w, { sid: o.id, sidAt: o.at, kept: w.holes, keptTitle: w.title });
   replaceWorks([w]); S.live = null; S.dia = o.dia; if (LIGHTS[o.light]) S.light = o.light;
   S.view = 'light'; faceFront(); paint(); toStage();
 }
-function paintShelf(list) {
-  stock = list.filter((o) => o.holes.length); deck = deck.filter((o) => o.from !== 'shelf' || stock.some((q) => q.id === o.id)); ready();
-  $('empty').hidden = !!list.length;
+/** 棚の作品に手を入れる。だめなら、理由を棚の上に出す */
+async function handle(f, done) {
+  try { await f(); shelfNote(''); if (done) say(done); return true; } catch (e) {
+    console.warn(e); shelfNote(rights.may === false ? 'この棚の作品を整理できるのは、持ち主から編集を許された人だけです。' : 'うまくいきませんでした。通信を確かめて、もう一度押してください。'); return false;
+  }
+}
+const release = (id) => { for (const w of [...S.works, ...(S.prev?.works || [])]) if (w.sid === id) w.sid = null; paint(); };
+
+function makeCard(o) {
+  const c = { o }, cv = el('canvas', { width: 264, height: 360, 'aria-hidden': 'true' }), name = el('b'), date = el('span');
+  const open = el('button', { type: 'button', class: 'open', onclick: () => (c.o.gone ? null : openWork(c.o)) }, cv, name, date); // 竹が棚板の上に立ち、名前はその下
+  const star = el('button', { type: 'button', class: 'star', onclick: () => handle(() => shelf.tidy(c.o.id, { star: !c.o.star })) });
+  const tidy = el('button', { type: 'button', class: 'del', onclick: () => openTidy(c.o, tidy) }, '整理');
+  const back = el('button', { type: 'button', class: 'del', onclick: () => handle(() => shelf.tidy(c.o.id, { gone: 0 }), '作品棚に戻しました') }, '戻す');
+  const wipe = el('button', { type: 'button', class: 'del', onclick: async () => {
+    if (wipe.dataset.sure !== '1') { wipe.dataset.sure = 1; wipe.textContent = '本当に消す'; setTimeout(() => { wipe.dataset.sure = 0; wipe.textContent = '完全に消す'; }, 4000); return; }
+    wipe.disabled = true; if (!await handle(() => shelf.remove(c.o.id), '完全に消しました')) wipe.disabled = false;
+  } }, '完全に消す');
+  return Object.assign(c, { li: el('li', {}, open, star, el('div', { class: 'acts' }, tidy, back, wipe)), cv, name, date, open, star, tidy, back, wipe, at: null });
+}
+/** 棚の一覧が変わったとき */
+function paintShelf(list, r) {
+  onShelf = list; rights = r;
+  stock = list.filter((o) => o.holes.length && !o.gone); deck = deck.filter((o) => o.from !== 'shelf' || stock.some((q) => q.id === o.id)); ready();
   for (const [id, c] of cards) if (!list.some((o) => o.id === id)) { c.li.remove(); cards.delete(id); }
-  list.forEach((o, i) => {
-    let c = cards.get(o.id);
-    if (!c) {
-      const cv = el('canvas', { width: 264, height: 360, 'aria-hidden': 'true' }), name = el('b'), date = el('span');
-      const open = el('button', { type: 'button', class: 'open', onclick: () => openWork(c.o) }, cv, name, date); // 竹が棚板の上に立ち、名前はその下
-      const del = el('button', { type: 'button', class: 'del', onclick: async () => {
-        if (del.dataset.sure !== '1') { del.dataset.sure = 1; del.textContent = '本当に消す'; setTimeout(() => { del.dataset.sure = 0; del.textContent = '消す'; }, 4000); return; }
-        del.disabled = true;
-        try { await shelf.remove(c.o.id); for (const w of [...S.works, ...(S.prev?.works || [])]) if (w.sid === c.o.id) w.sid = null; paint(); } catch (e) { console.warn(e); del.disabled = false; shelfNote('消せませんでした。通信を確かめて、もう一度押してください。'); }
-      } }, '消す');
-      cards.set(o.id, c = { li: el('li', {}, open, del), cv, name, date, open, del });
-    }
-    if (c.o?.at !== o.at) {
-      const d = new Date(o.at);
-      c.name.textContent = o.title; c.date.textContent = `${o.holes.length}穴・${d.getMonth() + 1}月${d.getDate()}日`;
-      c.open.setAttribute('aria-label', `${o.title}を開く`); c.del.setAttribute('aria-label', `${o.title}を消す`);
-      drawBamboo(c.cv, { holes: o.holes, W, H, dia: o.dia, light: o.light });
-    }
-    c.o = o;
+  $('loose').hidden = !r.loose; $('loosetext').textContent = `共通の棚に入っていない、あなたの作品が${r.loose}点あります。`;
+  $('who').textContent = !inClaude || !r.signed ? (inClaude ? 'Claudeにログインして開くと、みんなの作品が見られます。いまは、この端末の作品だけです。' : '') : r.may === false ? 'みんなで使う棚です。あなたは見るだけなので、入れた作品はこの端末だけに残ります。' : 'みんなで使う棚です。入れた作品は、このページを開ける人みんなに見えます。';
+  layShelf(); paint();
+}
+/** 選んだ分類・並び順・さがす名前で、棚に並べる */
+function layShelf() {
+  const gone = onShelf.filter((o) => o.gone).length, live = onShelf.length - gone, names = groupsOf(onShelf), n = (g) => arrange(onShelf, { group: g }).length;
+  const tabs = [['all', 'すべて', live], ['star', '★ お気に入り', n('star')], ...names.map((g) => ['g:' + g, g, n('g:' + g)]), ['none', '分類なし', names.length ? n('none') : 0], ['trash', 'ゴミ箱', gone]].filter(([g, , c]) => c || g === 'all');
+  if (!tabs.some(([g]) => g === look.group)) look.group = 'all';
+  const key = JSON.stringify([tabs, look.group]);
+  if (layShelf.key !== key) {
+    layShelf.key = key; const held = $('groups').contains(document.activeElement);
+    $('groups').replaceChildren(...tabs.map(([g, t, c]) => el('button', { type: 'button', 'aria-pressed': String(g === look.group), onclick: () => { look.group = g; layShelf(); } }, el('span', {}, t), el('small', {}, String(c)))));
+    if (held) $('groups').querySelector('[aria-pressed=true]').focus();
+  }
+  const shown = arrange(onShelf, look), trash = look.group === 'trash';
+  $('finder').hidden = !onShelf.length; $('empty').hidden = !!onShelf.length;
+  $('none').hidden = !onShelf.length || !!shown.length; $('trashnote').hidden = !trash;
+  const keepOn = new Set(shown.map((o) => o.id));
+  for (const [id, c] of cards) if (!keepOn.has(id)) c.li.remove();
+  shown.forEach((o, i) => {
+    let c = cards.get(o.id); if (!c) cards.set(o.id, c = makeCard(o));
+    const d = new Date(o.at), can = mine(o);
+    c.o = o; c.name.textContent = o.title;
+    c.date.textContent = [`${o.holes.length}穴`, o.group || `${d.getMonth() + 1}月${d.getDate()}日`, o.place === 'here' && rights.signed && inClaude ? 'この端末だけ' : ''].filter(Boolean).join('・');
+    c.open.setAttribute('aria-label', trash ? `${o.title}（ゴミ箱の中）` : `${o.title}を開く`); c.open.disabled = trash;
+    c.star.textContent = o.star ? '★' : '☆'; c.star.setAttribute('aria-pressed', String(o.star)); c.star.setAttribute('aria-label', `${o.title}をお気に入りにする`); c.star.hidden = trash || !can;
+    c.tidy.hidden = trash || !can; c.back.hidden = c.wipe.hidden = !trash || !can;
+    for (const [b, t] of [[c.tidy, 'を整理する'], [c.back, 'を棚に戻す'], [c.wipe, 'を完全に消す']]) b.setAttribute('aria-label', o.title + t);
+    if (c.at !== o.at) { c.at = o.at; drawBamboo(c.cv, { holes: o.holes, W, H, dia: o.dia, light: o.light }); }
     if ($('items').children[i] !== c.li) $('items').insertBefore(c.li, $('items').children[i] || null);
   });
 }
+$('find').addEventListener('input', (e) => { look.find = e.target.value; layShelf(); });
+$('sort').addEventListener('change', (e) => { look.sort = e.target.value; layShelf(); });
+$('gather').addEventListener('click', async () => { $('gather').disabled = true; await handle(() => shelf.gather(), '共通の作品棚へ移しました'); $('gather').disabled = false; });
+
+let tidying = null; // 整理している作品と、選んだ分類
+function openTidy(o, by) {
+  tidying = { id: o.id, group: o.group }; $('t-name').value = o.title; $('t-new').value = '';
+  const names = ['', ...groupsOf(onShelf)];
+  $('t-groups').replaceChildren(...names.map((g) => el('button', { type: 'button', 'aria-pressed': String(g === o.group), onclick: (e) => { tidying.group = g; $('t-new').value = ''; for (const b of $('t-groups').children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); } }, g || '分類なし')));
+  pop('d-tidy', by);
+}
+$('t-new').addEventListener('input', () => { const t = $('t-new').value.trim(); for (const [i, b] of [...$('t-groups').children].entries()) b.setAttribute('aria-pressed', String(!t && ['', ...groupsOf(onShelf)][i] === tidying.group)); });
+$('d-tidy').querySelector('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const { id, group } = tidying, title = $('t-name').value.trim() || '無題', to = $('t-new').value.trim().slice(0, 20) || group;
+  shut();
+  if (await handle(() => shelf.tidy(id, { title, group: to }), '整理しました')) for (const w of S.works) if (w.sid === id && w.keptTitle === w.title) w.title = w.keptTitle = w.label = title;
+  paint();
+});
+$('t-trash').addEventListener('click', async () => { const { id } = tidying; shut(); if (await handle(() => shelf.tidy(id, { gone: Date.now() }), 'ゴミ箱に入れました')) release(id); });
 
 /* ---------- はじまり ---------- */
 
@@ -640,7 +702,7 @@ function start(d) {
   if (!inClaude) noClaude();
   if (!scene.still) scene.turn = -0.75;
   scene.start(); paint();
-  openShelf((list) => { shelfNote(''); paintShelf(list); }, shelfNote).then((s) => { shelf = s; }, (e) => { console.warn(e); ready(); shelfNote('作品棚を開けませんでした。ページを開き直してください。'); });
+  openShelf(paintShelf, (t) => { shelfNote(t); if (t) ready(); }).then((s) => { shelf = s; }, (e) => { console.warn(e); ready(); shelfNote('作品棚を開けませんでした。ページを開き直してください。'); });
   document.fonts?.ready.then(paint);
 }
 new IntersectionObserver(([e]) => (e.isIntersecting ? scene.start() : scene.stop())).observe($('view'));

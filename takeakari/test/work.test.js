@@ -90,7 +90,7 @@ test('Claude の外では、このブラウザの中の棚を使う', async () =
   const mem = new Map();
   globalThis.window = {}; globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
   let seen = null; const s = await openShelf((l) => { seen = l; }, () => {});
-  assert.equal(s.where, 'local'); assert.equal(seen.length, 0);
+  assert.equal(seen.length, 0);
   await s.put('a', { ...fish(), dia: 100, light: 'candle' }); assert.equal(seen[0].title, '金魚'); assert.equal(seen[0].holes.length, fish().holes.length);
   await (await openShelf((l) => { seen = l; }, () => {})).remove('a'); assert.equal(seen.length, 0);
   delete globalThis.window; delete globalThis.localStorage;

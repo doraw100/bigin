@@ -176,14 +176,30 @@ dialog h2{font-size:22px}
 #empty{display:flex;align-items:center;gap:20px}
 #empty canvas{flex:none;width:110px;height:165px}
 #empty p{max-width:26em;color:var(--soft)}
+#loose{align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:8px}
+#loose p{flex:1 1 220px}
+#finder{display:grid;gap:10px}
+.find{display:flex;gap:8px;max-width:640px}
+.find input{flex:1;min-width:0}
+select{min-height:48px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:#111d13;color:var(--ink);font:500 16px/1.4 inherit;font-family:inherit}
+#groups,.chips{display:flex;flex-wrap:wrap;gap:8px}
+#groups button{display:flex;align-items:center;gap:7px;max-width:100%}
+#groups small{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
+#groups button,.chips button{border-radius:22px;overflow-wrap:anywhere}
+#groups [aria-pressed=true],.chips [aria-pressed=true]{background:var(--waka);border-color:var(--waka);color:var(--dark)}
+#d-tidy form{display:grid;gap:14px}
 #items{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:26px 0;margin-block:0;padding:0;list-style:none}
-#items li{display:grid;grid-template-rows:1fr auto}
+#items li{position:relative;display:grid;grid-template-rows:1fr auto}
 .open{display:grid;justify-items:center;align-content:start;padding:0;border:0;border-radius:0;background:none;line-height:1.4}
 .open canvas{width:100%;aspect-ratio:3/4;object-fit:cover;object-position:top;border-bottom:9px solid #46542f;margin-bottom:8px}
 .open b{padding-inline:8px;overflow-wrap:anywhere}
 .open span{font-weight:500;font-size:13px;color:var(--soft)}
 .open:hover b{color:var(--waka)}
-.del{justify-self:center;border:0;background:none;color:var(--soft);font-weight:500;font-size:14px}
+.open:disabled{opacity:.55}
+.star{position:absolute;top:0;right:4px;width:44px;padding:0;border:0;background:none;color:var(--soft);font-size:24px;line-height:1}
+.star[aria-pressed=true]{color:var(--waka)}
+.acts{display:flex;justify-content:center}
+.del{padding-inline:10px;border:0;background:none;color:var(--soft);font-weight:500;font-size:14px}
 .del:hover{color:var(--ink)}
 
 /* 画面の切りかえ。広い画面では「つくる」にも舞台が並ぶ */
