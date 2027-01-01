@@ -138,20 +138,17 @@ def test_nobody_under_13_and_nobody_without_an_age(world):
     w.m.seen([w.ids["noage"]])
     assert w.phone.sent == [] and w.m.state == "idle"
     assert "13" in w.m.blocked[w.ids["noage"]] or "年齢" in w.m.blocked[w.ids["noage"]]
-    # an adult next to a young child: still no conversation
-    w.m.seen([w.ids["dad"], w.ids["kid"]])
-    assert w.phone.sent == []
 
 
-def test_a_young_child_coming_into_view_ends_the_conversation(world):
+def test_who_else_is_in_view_never_ends_or_blocks_a_talk(world):
     w = world
-    start(w)
+    w.m.seen([w.ids["kid"], w.ids["dad"]])
+    assert w.phone.sent[-1]["type"] == "live_start" and w.phone.sent[-1]["person_id"] == w.ids["dad"]
+    w.m.make_session(w.ids["dad"], "offer-sdp")
+    w.phone.sent.clear()
     w.m.seen([w.ids["dad"], w.ids["kid"]])
-    assert w.phone.kinds()[-1] == "live_stop" and w.m.state == "closing"
-    w.m.on_event({"type": "session.closed", "reason": "close_requested"})
-    assert w.m.state == "idle"
-    talk = w.db.live_talks(w.ids["dad"])[-1]
-    assert talk["end_reason"] == "close_requested"
+    w.m.tick()
+    assert w.m.state == "live" and w.phone.sent == []  # no hang-up, and the kid is not greeted
 
 
 def test_teenagers_get_the_teen_rules_and_parents_see_worrying_words(world):

@@ -5,7 +5,8 @@
   (`make_session`), which asks OpenAI with this PC's key.
 - Silence: the session itself goes to standby (wake_policy / idle_timeout_s).
 - Nobody who is in the conversation seen for `live_leave_minutes` -> hang up ("live_stop").
-- A registered child under 13 in view -> hang up, and no new session while they are there.
+- Who else is in view never ends or blocks a talk (the user's decision, 2027-01-01). Mochi only starts
+  with, and greets, people whose registered age is 13 or more.
 - A daily limit for the whole family; the monthly budget is shared with the other AI costs.
 - The phone forwards the session's events (transcripts, standby, usage, closed) as
   {"type": "live_event", "event": {...}}; the words are kept like the other conversations,
@@ -80,11 +81,6 @@ class LiveManager:
             for pid, person in people.items():
                 ok, why = safety.can_talk(person)
                 (eligible.append(pid) if ok else self.blocked.__setitem__(pid, why))
-            young = [pid for pid, p in people.items() if p.get("age") is not None and p["age"] < safety.MIN_AGE]
-            if young:
-                if self.talking:
-                    self.stop("child")
-                return
             if self.state == "live":
                 for pid in eligible:
                     if pid not in self.present:
@@ -379,7 +375,7 @@ class LiveManager:
             }
 
 
-_REASONS = {"left": "いなくなった", "child": "13 歳未満の人が見えた", "daily_limit": "今日の上限",
+_REASONS = {"left": "いなくなった", "daily_limit": "今日の上限",
             "close_requested": "終了", "content": "安全のための停止", "expired": "時間切れ",
             "remote_hangup": "相手側で終了", "connection_lost": "接続が切れた", "phone_gone": "スマホが閉じた",
             "close_timeout": "終了", "stopped": "終了", "parent": "保護者アプリで終了"}
