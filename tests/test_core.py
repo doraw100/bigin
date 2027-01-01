@@ -40,12 +40,27 @@ def family(db):
 # -- text helpers ---------------------------------------------------------
 def test_sentence_chunker_streams_sentences():
     out = []
-    c = SentenceChunker(out.append)
+    c = SentenceChunker(out.append, first_clause=False)
     for piece in ["Wow", ", a dino", "saur! What ", "color is it? It's", " big"]:
         c.feed(piece)
     assert out == ["Wow, a dinosaur!", "What color is it?"]
     c.flush()
     assert out[-1] == "It's big"
+
+
+def test_sentence_chunker_sends_short_opening_first():
+    out = []
+    c = SentenceChunker(out.append)
+    for piece in ["Oh", " wow", ", a dino", "saur! Big, ", "right? "]:
+        c.feed(piece)
+    assert out == ["Oh wow,", "a dinosaur!", "Big, right?"]  # only the reply's opening is split
+
+
+def test_sentence_chunker_keeps_long_first_sentence_whole():
+    out = []
+    c = SentenceChunker(out.append)
+    c.feed("I really like big friendly dinosaurs, do you? ")
+    assert out == ["I really like big friendly dinosaurs, do you?"]
 
 
 def test_redacts_phone_and_email():
@@ -205,3 +220,22 @@ def test_vad_finds_utterance_after_child_pause():
     results = [r for f in frames if (r := vad.feed(f)) is not None]
     assert len(results) == 1  # a 300 ms thinking pause doesn't cut the sentence
     assert len(results[0]) >= 30 * FRAME
+
+
+def test_question_timer_starts_when_robot_finishes_speaking(db, family):
+    # A slow voice can take 10+ s to say the reply; the child's thinking time starts after that.
+    conv, clock = make_conv(db, FakeChat(["Do you like cats?"]))
+    conv.hear("Hello", family["yui"], lambda _: None)
+    clock.t += timedelta(seconds=11)  # still speaking the question
+    conv.robot_finished_speaking()
+    assert conv.seconds_since_robot_question() == 0
+
+
+def test_feeling_tags_are_kept_for_claude_but_not_logged(db, family):
+    conv, _ = make_conv(db, FakeChat(["[surprised] Wow! [curious] Is it big?"]))
+    spoken = []
+    reply = conv.hear("I have a dog", family["yui"], spoken.append)
+    assert reply == "Wow! Is it big?"                       # what parents see
+    assert "[surprised]" in "".join(spoken)                 # the voice gets the feelings
+    assert "[surprised]" in str(conv.messages[-1]["content"])  # Claude sees its own style
+    assert all("[" not in line for line in conv.transcript if line.startswith("Mochi"))

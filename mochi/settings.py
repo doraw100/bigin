@@ -17,12 +17,20 @@ class Settings(BaseModel):
     model: str = "claude-sonnet-5-5"
     effort: Literal["low", "medium", "high"] = "low"
     refusal_fallback: bool = True
+    # Answer without extended thinking (Sonnet 5.5 only): a faster first word. Effort still applies.
+    quick_reply: bool = True
     max_reply_tokens: int = Field(default=2048, ge=256, le=16000)
 
     # Voice
     speech_rate: float = Field(default=0.9, ge=0.5, le=1.5)
     end_of_turn_silence_ms: int = Field(default=1200, ge=400, le=4000)
     barge_in: bool = True
+    # Someone talking while clearly turned away from the robot (to a parent, a sibling) does not
+    # stop it. Only when the camera sees every face in view turned away.
+    ignore_side_talk: bool = True
+    # "What's this?": when the child asks about something, the camera's picture goes to the AI
+    # (only for that question; pictures are never saved)
+    show_and_tell: bool = True
 
     # Robot-initiated talk
     proactive_enabled: bool = True
@@ -38,6 +46,18 @@ class Settings(BaseModel):
     session_idle_minutes: int = Field(default=5, ge=1, le=120)
     monthly_budget_usd: float = Field(default=33.0, ge=0)  # about 5,000 yen
     save_transcripts: bool = True
+
+    # GPT-Live (one OpenAI model hears, thinks and speaks; used when started with --brain live)
+    live_voice: str = "vesper"
+    # Wait for speech before the model starts (no charge for the first silence). Turn off if
+    # Mochi doesn't greet first: then it starts at once (the first silence is charged).
+    live_wait_for_speech: bool = True
+    live_greet: bool = True  # Mochi speaks first when it sees someone
+    live_idle_timeout_s: int = Field(default=20, ge=5, le=60)  # silent this long -> standby
+    live_leave_minutes: float = Field(default=3.0, ge=0.5, le=30)  # face not seen this long -> hang up
+    live_daily_minutes: int = Field(default=30, ge=0, le=24 * 60)  # whole family per day, 0 = no limit
+    # Raise the pitch and formants of the voice on the phone to sound like a child (0 = as is).
+    child_voice_strength: int = Field(default=50, ge=0, le=100)
 
     # Recognition thresholds (cosine similarity)
     face_match_threshold: float = Field(default=0.40, ge=0.0, le=1.0)

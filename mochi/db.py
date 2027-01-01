@@ -74,6 +74,44 @@ CREATE TABLE IF NOT EXISTS talk_time (
     seconds REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (person_id, day)
 );
+
+-- GPT-Live: how Mochi speaks to each person (parents can change it; it also grows slowly)
+CREATE TABLE IF NOT EXISTS live_levels (
+    person_id INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+    vocab INTEGER NOT NULL,
+    speed INTEGER NOT NULL,
+    english_pct INTEGER NOT NULL,
+    auto_adjust INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+-- GPT-Live: one row per conversation (what the person said, in numbers; the words are in utterances)
+CREATE TABLE IF NOT EXISTS live_talks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    started_at TEXT NOT NULL,
+    seconds REAL NOT NULL DEFAULT 0,
+    active_seconds REAL NOT NULL DEFAULT 0,
+    standby_seconds REAL NOT NULL DEFAULT 0,
+    turns INTEGER NOT NULL DEFAULT 0,
+    english_words INTEGER NOT NULL DEFAULT 0,
+    japanese_chars INTEGER NOT NULL DEFAULT 0,
+    asked_again INTEGER NOT NULL DEFAULT 0,
+    end_reason TEXT NOT NULL DEFAULT '',
+    level_change TEXT NOT NULL DEFAULT ''
+);
+
+-- Things the parents should look at (a teenager's worrying words, a conversation stopped by the safety filter)
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    person_id INTEGER,
+    session_id INTEGER,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -240,6 +278,49 @@ class Database:
     def talk_seconds(self, person_id: int, day: str) -> float:
         row = self.query_one("SELECT seconds FROM talk_time WHERE person_id = ? AND day = ?", (person_id, day))
         return float(row["seconds"]) if row else 0.0
+
+    # -- GPT-Live levels, talks, alerts ------------------------------------
+    def live_level(self, person_id: int) -> dict[str, Any] | None:
+        return self.query_one("SELECT * FROM live_levels WHERE person_id = ?", (person_id,))
+
+    def set_live_level(self, person_id: int, vocab: int, speed: int, english_pct: int, auto_adjust: bool) -> None:
+        self.execute(
+            "INSERT INTO live_levels(person_id, vocab, speed, english_pct, auto_adjust, updated_at)"
+            " VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(person_id) DO UPDATE SET vocab = excluded.vocab,"
+            " speed = excluded.speed, english_pct = excluded.english_pct, auto_adjust = excluded.auto_adjust,"
+            " updated_at = excluded.updated_at",
+            (person_id, vocab, speed, english_pct, int(auto_adjust), now_iso()),
+        )
+
+    def add_live_talk(self, **row: Any) -> int:
+        cols = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        return int(self.execute(f"INSERT INTO live_talks({cols}) VALUES({marks})", tuple(row.values())).lastrowid)
+
+    def live_talks(self, person_id: int, since_iso: str = "", limit: int = 20) -> list[dict[str, Any]]:
+        rows = self.query(
+            "SELECT * FROM live_talks WHERE person_id = ? AND started_at >= ? ORDER BY id DESC LIMIT ?",
+            (person_id, since_iso, limit),
+        )
+        return rows[::-1]
+
+    def live_seconds_since(self, since_iso: str) -> float:
+        row = self.query_one("SELECT COALESCE(SUM(seconds), 0) AS s FROM live_talks WHERE started_at >= ?",
+                             (since_iso,))
+        return float(row["s"]) if row else 0.0
+
+    def add_alert(self, kind: str, text: str, person_id: int | None = None, session_id: int | None = None) -> None:
+        self.execute("INSERT INTO alerts(ts, person_id, session_id, kind, text) VALUES(?, ?, ?, ?, ?)",
+                     (now_iso(), person_id, session_id, kind, text))
+
+    def alerts(self, limit: int = 50) -> list[dict[str, Any]]:
+        return self.query(
+            "SELECT a.*, p.name AS person_name FROM alerts a LEFT JOIN people p ON p.id = a.person_id"
+            " ORDER BY a.id DESC LIMIT ?", (limit,)
+        )
+
+    def mark_alert_seen(self, alert_id: int) -> None:
+        self.execute("UPDATE alerts SET seen = 1 WHERE id = ?", (alert_id,))
 
 
 def _person(row: dict[str, Any]) -> dict[str, Any]:
